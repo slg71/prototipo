@@ -1,208 +1,395 @@
-// Estado "Ruta" de la pantalla de orientación (ver propuesta, "Interfaz de la
-// pantalla"): destino siempre visible arriba, los pasos del tramo con flecha,
-// pictograma y frase corta a la izquierda, el mapa orientado a la derecha y
-// los botones en la franja inferior, al alcance desde una silla de ruedas.
-
+import React, { useEffect, useState } from 'react';
 import {
-  pictogramaPaso,
-  textoPaso,
-  type Guia,
-  type Hospital,
+  type AlertaAyuda,
+  buscarDestinoPorCodigo,
+  calcularRecorrido,
+  type CitaSimulada,
   type Idioma,
-  type Paso,
-} from '@orientacion/shared';
-import { Flecha, Pictograma } from './iconos.tsx';
-import { Mapa } from './Mapa.tsx';
-import { textosUI } from './textos-ui.ts';
-import { useNarrador } from './voz.ts';
+  type PaqueteRuta,
+} from '../../shared/src';
+import { IconoFlecha, IconoSimboloHilo, PictogramaHito } from './iconos';
+import { hablarTexto, vibrarConfirmacion } from './voz';
 
-interface Props {
-  hospital: Hospital;
-  guia: Guia;
+const ETIQUETA_DIRECCION: Record<string, string> = {
+  recto: 'Sigue recto',
+  derecha: 'Gira a la derecha',
+  izquierda: 'Gira a la izquierda',
+  arriba: 'Sube de planta',
+  abajo: 'Baja de planta',
+  destino: 'Has llegado',
+};
+
+export function PantallaRuta({
+  paquete,
+  citas,
+  destinoIdInicial,
+  rutaRapidaInicial,
+  idioma,
+  offline,
+  alertas,
+  onPedirAyuda,
+}: {
+  paquete: PaqueteRuta;
+  citas: CitaSimulada[];
+  destinoIdInicial: string;
+  rutaRapidaInicial: boolean;
   idioma: Idioma;
-  onCambiarIdioma: () => void;
-  onAyuda: () => void;
-  onMovil: () => void;
-}
+  offline: boolean;
+  alertas: AlertaAyuda[];
+  onPedirAyuda: (hitoNumero: number, hitoLugar: string, destinoResumen: string) => Promise<void>;
+}) {
+  const [destinoId, setDestinoId] = useState(destinoIdInicial);
+  const [desdeHito, setDesdeHito] = useState<number | undefined>(undefined);
+  const [indicePaso, setIndicePaso] = useState(0);
+  const [velocidadVoz, setVelocidadVoz] = useState<number>(1);
+  const [lecturaAutomatica, setLecturaAutomatica] = useState<boolean>(false);
+  const [parpadeoActivo, setParpadeoActivo] = useState(false);
+  const [codigoEntrada, setCodigoEntrada] = useState('');
+  const [alertaEnviadaId, setAlertaEnviadaId] = useState<string | null>(null);
+  const [escalaTexto, setEscalaTexto] = useState<'normal' | 'grande' | 'muy-grande'>('normal');
+  const [altoContraste, setAltoContraste] = useState(false);
 
-const esCierre = (p: Paso) => p.tipo === 'llegada' || p.tipo === 'siguiente_pantalla';
+  useEffect(() => {
+    document.documentElement.dataset.escala = escalaTexto;
+  }, [escalaTexto]);
 
-export function PantallaRuta({ hospital, guia, idioma, onCambiarIdioma, onAyuda, onMovil }: Props) {
-  const t = textosUI[idioma];
-  const nodoDestino = hospital.nodos.find((n) => n.id === guia.destino.nodo)!;
-  const pantallaNodo = hospital.nodos.find((n) => n.id === guia.pantalla.nodo)!;
-  const conPasos = guia.perfil === 'visual';
+  useEffect(() => {
+    document.documentElement.dataset.contraste = altoContraste ? 'alto' : 'normal';
+  }, [altoContraste]);
 
-  const movimientos = guia.pasos.filter((p) => !esCierre(p));
-  const cierre = guia.pasos.find(esCierre)!;
-  const frasesVoz = guia.pasos.map((p) => textoPaso(p, idioma, { conPasos }));
-  const anuncioDestino = `${t.suDestino}: ${t.nombreDestino(guia.destino)}, ${t.planta(nodoDestino.planta)}.`;
+  // Sincroniza si la agenda provoca un cambio de sala en directo
+  const citaActiva = citas[0];
+  useEffect(() => {
+    if (citaActiva && citaActiva.destinoId !== destinoId) {
+      setDestinoId(citaActiva.destinoId);
+      setDesdeHito(undefined);
+      setIndicePaso(0);
+      vibrarConfirmacion();
+      activarParpadeo();
+    }
+  }, [citaActiva?.destinoId]);
 
-  const repetir = useNarrador([anuncioDestino, ...frasesVoz], idioma);
+  const recorrido = calcularRecorrido(paquete, destinoId, {
+    rutaRapida: rutaRapidaInicial,
+    desdeHitoNumero: desdeHito,
+  });
 
-  const plantaFinalTramo = guia.rutaTramo.nodos.at(-1)!.planta;
-  const cambiaPlanta = plantaFinalTramo !== pantallaNodo.planta;
-  const pasoCambio = guia.pasos.find((p) => p.tipo === 'cambiar_planta');
-  const medioCambio = pasoCambio?.tipo === 'cambiar_planta' ? pasoCambio.medio : 'ascensor';
-  // La sala de destino se resalta solo si este tramo llega hasta ella.
-  const recintoDestino =
-    guia.hasta.tipo === 'destino'
-      ? (hospital.recintos.find((r) => r.destino === guia.destino.id)?.id ?? null)
-      : null;
+  const pasoActual = recorrido.pasos[Math.min(indicePaso, recorrido.pasos.length - 1)];
+  const esUltimoPaso = indicePaso >= recorrido.pasos.length - 1;
+  const porcentajeProgreso = Math.round(((indicePaso + 1) / recorrido.pasos.length) * 100);
 
-  const [primero, ...resto] = movimientos;
-  // Con tres pasos o más se compacta el texto (nunca por debajo de 28 px).
-  const denso = movimientos.length >= 3;
+  const activarParpadeo = () => {
+    setParpadeoActivo(true);
+    setTimeout(() => setParpadeoActivo(false), 600);
+  };
+
+  const leerPasoActual = () => {
+    hablarTexto(
+      `Busca el cartel número ${pasoActual.numeroHito}. ${pasoActual.lugar[idioma]}. ${pasoActual.accion[idioma]}`,
+      idioma,
+      velocidadVoz
+    );
+  };
+
+  const confirmarEstoyAqui = () => {
+    vibrarConfirmacion();
+    activarParpadeo();
+    if (!esUltimoPaso) {
+      const siguiente = recorrido.pasos[indicePaso + 1];
+      setIndicePaso(indicePaso + 1);
+      hablarTexto(
+        `Busca el cartel número ${siguiente.numeroHito}. ${siguiente.accion[idioma]}`,
+        idioma,
+        velocidadVoz
+      );
+    } else {
+      hablarTexto('Has llegado a tu consulta. Ya puedes esperar sentado.', idioma, velocidadVoz);
+    }
+  };
+
+  const recalcularDesdeHito = (numeroHito: number) => {
+    setDesdeHito(numeroHito);
+    setIndicePaso(0);
+    vibrarConfirmacion();
+    activarParpadeo();
+    if (lecturaAutomatica) {
+      hablarTexto(`Recalculando desde el cartel ${numeroHito}.`, idioma, velocidadVoz);
+    }
+  };
+
+  const cargarPorCodigoCorto = (e: React.FormEvent) => {
+    e.preventDefault();
+    const encontrado = buscarDestinoPorCodigo(paquete, codigoEntrada);
+    if (encontrado) {
+      setDestinoId(encontrado.id);
+      setDesdeHito(undefined);
+      setIndicePaso(0);
+      setCodigoEntrada('');
+    }
+  };
+
+  const solicitarAyuda = async () => {
+    vibrarConfirmacion();
+    await onPedirAyuda(
+      pasoActual.numeroHito,
+      pasoActual.lugar[idioma],
+      `Bloque ${recorrido.destino.bloque} · Planta ${recorrido.destino.planta} · Consulta ${recorrido.destino.consulta}`
+    );
+    setAlertaEnviadaId('activa');
+    hablarTexto(
+      `Aviso enviado. Quédate junto al cartel ${pasoActual.numeroHito}, una persona viene a acompañarte.`,
+      idioma,
+      velocidadVoz
+    );
+  };
+
+  const miAlerta = alertas.find((a) => a.estado !== 'resuelta');
 
   return (
-    <div class="pantalla" lang={idioma === 'va' ? 'ca' : idioma}>
-      <header class="cabecera">
-        <div class="destino">
-          <span class="destino-etiqueta">{t.suDestino}</span>
-          <span class="destino-nombre">{t.nombreDestino(guia.destino)}</span>
-          <span class="destino-planta">{t.planta(nodoDestino.planta)}</span>
+    <section
+      className={`pwa-contenedor ${parpadeoActivo ? 'pwa-parpadeo' : ''}`}
+      dir={idioma === 'ar' ? 'rtl' : 'ltr'}
+    >
+      {/* Barra de comodidad visual */}
+      <div className="barra-accesibilidad" role="region" aria-label="Comodidad visual">
+        <div className="grupo-accesibilidad">
+          <span className="etiqueta-accesibilidad">Letra:</span>
+          <button
+            type="button"
+            className="btn-opcion-visual"
+            aria-pressed={escalaTexto === 'normal'}
+            onClick={() => setEscalaTexto('normal')}
+          >
+            Normal
+          </button>
+          <button
+            type="button"
+            className="btn-opcion-visual"
+            aria-pressed={escalaTexto === 'grande'}
+            onClick={() => setEscalaTexto('grande')}
+          >
+            Grande
+          </button>
+          <button
+            type="button"
+            className="btn-opcion-visual"
+            aria-pressed={escalaTexto === 'muy-grande'}
+            onClick={() => setEscalaTexto('muy-grande')}
+          >
+            Muy grande
+          </button>
         </div>
-        <div class="punto" aria-label={`${t.puntoInformacion} ${guia.pantalla.id}`}>
-          <span class="punto-i" aria-hidden="true">
-            i
-          </span>
-          {guia.pantalla.id}
-        </div>
+
+        <button
+          type="button"
+          className="btn-opcion-visual"
+          aria-pressed={altoContraste}
+          onClick={() => setAltoContraste((prev) => !prev)}
+        >
+          {altoContraste ? '☀️ Contraste normal' : '◑ Alto contraste'}
+        </button>
+      </div>
+
+      {/* Propósito inmediato de la pantalla */}
+      <header className="cabecera-proposito">
+        <span className="etiqueta-pantalla">Guía paso a paso en tu móvil</span>
+        <h2>Sigue solo una indicación cada vez</h2>
+        <p>
+          Camina hasta ver en la pared el cartel con el <strong>mismo número</strong> que aparece
+          abajo. No hay límite de tiempo.
+        </p>
       </header>
 
-      <main class="cuerpo">
-        <section class={denso ? 'pasos denso' : 'pasos'} aria-live="polite">
-          {primero && <PasoPrincipal paso={primero} idioma={idioma} denso={denso} />}
-          {resto.length > 0 && (
-            <ol class="pasos-siguientes">
-              {resto.map((p, i) => (
-                <PasoSecundario key={i} paso={p} idioma={idioma} denso={denso} />
-              ))}
-            </ol>
-          )}
-          <p class="cierre">
-            <Pictograma clave={pictogramaPaso(cierre).referencia ?? 'pantalla'} tamano={56} />
-            <span>
-              <Frases texto={textoPaso(cierre, idioma)} />
-            </span>
-          </p>
-        </section>
-
-        <section class="mapa" aria-hidden="true">
-          {cambiaPlanta && (
-            <div class="mapa-aviso">
-              <Pictograma clave={medioCambio} tamano={56} color="#fff" />
-              <span>{t.planta(plantaFinalTramo)}</span>
-            </div>
-          )}
-          <Mapa
-            hospital={hospital}
-            pantalla={guia.pantalla}
-            tramo={guia.rutaTramo.nodos}
-            recintoDestino={recintoDestino}
-            textoUstedEstaAqui={t.ustedEstaAqui}
-            nombreDestino={t.nombreDestino}
-            ancho={800}
-            alto={720}
+      {/* Cabecera fija con el camino asignado */}
+      <div
+        className="pwa-cabecera"
+        style={{
+          borderColor: recorrido.hilo.colorHex,
+          backgroundColor: recorrido.hilo.colorFondoSuave,
+        }}
+      >
+        <div className="pwa-hilo-info">
+          <IconoSimboloHilo
+            simbolo={recorrido.hilo.simbolo}
+            color={recorrido.hilo.colorHex}
+            size={40}
           />
-        </section>
-      </main>
-
-      <footer class="acciones">
-        <button class="boton" onClick={repetir}>
-          <IconoAltavoz />
-          {t.repetir}
-        </button>
-        <button class="boton" onClick={onCambiarIdioma}>
-          <IconoIdioma />
-          {t.nombreIdioma}
-        </button>
-        <button class="boton" onClick={onMovil}>
-          <IconoQR />
-          {t.alMovil}
-        </button>
-        <button class="boton boton-ayuda" onClick={onAyuda}>
-          <IconoAyuda />
-          {t.ayuda}
-        </button>
-      </footer>
-    </div>
-  );
-}
-
-function PasoPrincipal({ paso, idioma, denso }: { paso: Paso; idioma: Idioma; denso: boolean }) {
-  const pic = pictogramaPaso(paso);
-  return (
-    <div class="paso-principal">
-      <div class="paso-flecha">
-        <Flecha tipo={pic.flecha} tamano={denso ? 150 : 210} />
-      </div>
-      <div class="paso-contenido">
-        {pic.referencia && (
-          <div class="paso-pictograma">
-            <Pictograma clave={pic.referencia} tamano={denso ? 84 : 120} />
+          <div>
+            <strong style={{ color: recorrido.hilo.colorHex }}>
+              {recorrido.hilo.nombre[idioma]}
+            </strong>
+            <div>
+              Destino: Consulta {recorrido.destino.consulta} · Bloque {recorrido.destino.bloque} ·
+              Planta {recorrido.destino.planta}
+            </div>
           </div>
-        )}
-        <p class="paso-texto">
-          <Frases texto={textoPaso(paso, idioma)} />
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function PasoSecundario({ paso, idioma, denso }: { paso: Paso; idioma: Idioma; denso: boolean }) {
-  const pic = pictogramaPaso(paso);
-  return (
-    <li class="paso-secundario">
-      <Flecha tipo={pic.flecha} tamano={denso ? 64 : 84} />
-      {pic.referencia && <Pictograma clave={pic.referencia} tamano={denso ? 52 : 64} />}
-      <span>
-        <Frases texto={textoPaso(paso, idioma)} />
-      </span>
-    </li>
-  );
-}
-
-/** Una frase por línea: más fácil de leer que un párrafo que se corta a mitad. */
-function Frases({ texto }: { texto: string }) {
-  // Corta tras un punto seguido de mayúscula (no en "1.03").
-  const frases = texto.split(/(?<=\.)\s+(?=[A-ZÁÉÍÓÚÀÈÒ])/);
-  return (
-    <>
-      {frases.map((f, i) => (
-        <span key={i} class="frase">
-          {f.trim()}
+        </div>
+        <span className="badge-estado-red">
+          {offline ? '📴 Funciona sin internet' : '🟢 Guía lista'}
         </span>
-      ))}
-    </>
+      </div>
+
+      {citaActiva?.avisoCambio && (
+        <div className="banner-cambio-sala" role="alert" aria-live="assertive">
+          🔔 Aviso importante: {citaActiva.avisoCambio[idioma]}
+        </div>
+      )}
+
+      {/* Barra de progreso calmada */}
+      <div className="pwa-progreso-contenedor" aria-label="Progreso del recorrido">
+        <div className="pwa-progreso-texto">
+          <span>
+            Paso {indicePaso + 1} de {recorrido.pasos.length}
+          </span>
+          <span>{esUltimoPaso ? 'Último paso' : 'Vas por buen camino'}</span>
+        </div>
+        <div className="pwa-progreso-barra" role="progressbar" aria-valuenow={porcentajeProgreso} aria-valuemin={0} aria-valuemax={100}>
+          <div
+            className="pwa-progreso-relleno"
+            style={{
+              width: `${porcentajeProgreso}%`,
+              backgroundColor: recorrido.hilo.colorHex,
+            }}
+          />
+        </div>
+      </div>
+
+      {/* TARJETA ÚNICA DE DECISIÓN (Una cosa cada vez) */}
+      <article className="pwa-tarjeta-paso" aria-live="polite" aria-atomic="true">
+        <div className="pwa-paso-top">
+          <span
+            className="numero-hito-badge"
+            style={{ backgroundColor: recorrido.hilo.colorHex }}
+          >
+            BUSCA EL CARTEL Nº {pasoActual.numeroHito}
+          </span>
+
+          <span className="pwa-direccion-pill" style={{ color: recorrido.hilo.colorHex }}>
+            <IconoFlecha direccion={pasoActual.flecha} size={30} />
+            <span>{ETIQUETA_DIRECCION[pasoActual.flecha] ?? ''}</span>
+          </span>
+        </div>
+
+        {/* Qué hacer ahora (protagonista) */}
+        <div className="pwa-indicacion-caja">
+          <span className="pwa-indicacion-etiqueta">Qué tienes que hacer ahora</span>
+          <p className="pwa-accion-principal">{pasoActual.accion[idioma]}</p>
+        </div>
+
+        {/* Referencia visual del lugar */}
+        <div className="pwa-visual-referencia">
+          <PictogramaHito tipo={pasoActual.pictograma} size={76} />
+          <div>
+            <h3 className="pwa-lugar-titulo">{pasoActual.lugar[idioma]}</h3>
+            <p className="pwa-foto-descripcion">{pasoActual.descripcionVisual[idioma]}</p>
+          </div>
+        </div>
+
+        {/* Controles de audio sencillos */}
+        <div className="pwa-controles-voz">
+          <button type="button" className="btn btn-secundario" onClick={leerPasoActual}>
+            🔊 Escuchar en voz alta
+          </button>
+
+          <div className="grupo-accesibilidad">
+            <span className="etiqueta-accesibilidad">Velocidad de voz:</span>
+            <button
+              type="button"
+              className="btn-opcion-visual"
+              aria-pressed={velocidadVoz === 0.8}
+              onClick={() => setVelocidadVoz(0.8)}
+            >
+              Más despacio
+            </button>
+            <button
+              type="button"
+              className="btn-opcion-visual"
+              aria-pressed={velocidadVoz === 1}
+              onClick={() => setVelocidadVoz(1)}
+            >
+              Normal
+            </button>
+          </div>
+        </div>
+
+        {/* Único botón principal de avance */}
+        <button
+          type="button"
+          className="btn btn-primario btn-gigante"
+          onClick={confirmarEstoyAqui}
+        >
+          {esUltimoPaso
+            ? '✅ Ya he llegado a mi consulta'
+            : `👉 Ya veo el cartel ${pasoActual.numeroHito} · Siguiente paso`}
+        </button>
+      </article>
+
+      {/* Botón de acompañamiento humano siempre claro */}
+      <div className="pwa-ayuda-caja">
+        {miAlerta && alertaEnviadaId ? (
+          <div className="estado-ayuda-activo" role="status" aria-live="polite">
+            <strong>
+              {miAlerta.estado === 'en_camino'
+                ? `🟢 Una persona viene hacia ti. Quédate junto al cartel ${miAlerta.hitoNumero}.`
+                : miAlerta.estado === 'escalada_mostrador'
+                  ? `🟡 Hemos avisado al mostrador principal. Quédate junto al cartel ${miAlerta.hitoNumero}.`
+                  : `⏳ Hemos avisado al personal más cercano. Quédate junto al cartel ${miAlerta.hitoNumero}.`}
+            </strong>
+          </div>
+        ) : (
+          <button type="button" className="btn btn-verde btn-gigante" onClick={solicitarAyuda}>
+            🟢 Necesito ayuda aquí (Cartel nº {pasoActual.numeroHito})
+          </button>
+        )}
+      </div>
+
+      {/* Opciones secundarias ocultas por defecto para no agobiar */}
+      <details className="pwa-desplegable-ayuda">
+        <summary>
+          <span>🧭 ¿Te has desorientado o tienes otro código de ticket?</span>
+          <span>Opciones ▾</span>
+        </summary>
+
+        <div className="pwa-recalculo-contenido">
+          <label className="campo-inline">
+            <span>Selecciona el número de cartel que ves ahora en la pared:</span>
+            <select
+              value={pasoActual.numeroHito}
+              onChange={(e) => recalcularDesdeHito(Number(e.target.value))}
+            >
+              {Object.values(paquete.hitos).map((h) => (
+                <option key={h.id} value={h.numero}>
+                  Cartel {h.numero} · {h.lugar[idioma]}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <form onSubmit={cargarPorCodigoCorto} className="campo-inline">
+            <label htmlFor="codigo-ticket-input">O escribe el código de 4 cifras de tu papel:</label>
+            <input
+              id="codigo-ticket-input"
+              type="text"
+              inputMode="numeric"
+              placeholder="Ej. 4821"
+              value={codigoEntrada}
+              onChange={(e) => setCodigoEntrada(e.target.value)}
+            />
+            <button type="submit" className="btn btn-secundario">
+              Cargar ruta
+            </button>
+          </form>
+
+          <label className="campo-inline">
+            <input
+              type="checkbox"
+              checked={lecturaAutomatica}
+              onChange={(e) => setLecturaAutomatica(e.target.checked)}
+            />
+            <span>Avisar por voz al cambiar de punto</span>
+          </label>
+        </div>
+      </details>
+    </section>
   );
 }
-
-export const IconoAltavoz = () => (
-  <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
-    <path d="M6 18 H16 L28 8 V40 L16 30 H6 Z" fill="currentColor" />
-    <path d="M34 16 Q40 24 34 32 M38 10 Q48 24 38 38" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" />
-  </svg>
-);
-
-export const IconoIdioma = () => (
-  <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
-    <circle cx="24" cy="24" r="19" fill="none" stroke="currentColor" stroke-width="4" />
-    <path d="M5 24 H43 M24 5 Q12 24 24 43 M24 5 Q36 24 24 43" fill="none" stroke="currentColor" stroke-width="3.5" />
-  </svg>
-);
-
-export const IconoQR = () => (
-  <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
-    <path d="M4 4 H20 V20 H4 Z M28 4 H44 V20 H28 Z M4 28 H20 V44 H4 Z" fill="none" stroke="currentColor" stroke-width="4" />
-    <path d="M10 10 H14 V14 H10 Z M34 10 H38 V14 H34 Z M10 34 H14 V38 H10 Z M28 28 H34 V34 H28 Z M38 34 H44 V44 H34 V40 H38 Z" fill="currentColor" />
-  </svg>
-);
-
-export const IconoAyuda = () => (
-  <svg width="52" height="52" viewBox="0 0 48 48" aria-hidden="true">
-    <circle cx="24" cy="12" r="6" fill="currentColor" />
-    <path d="M12 22 L24 20 L36 22 M24 20 V32 M24 32 L16 44 M24 32 L32 44" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" />
-  </svg>
-);

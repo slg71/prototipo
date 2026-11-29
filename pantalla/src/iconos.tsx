@@ -1,169 +1,259 @@
-// Flechas y pictogramas provisionales, dibujados en SVG.
-//
-// Siguen el estilo de los símbolos de información pública (ISO 7001): silueta
-// maciza, sin detalles. Para el piloto se sustituirán por pictogramas de
-// ARASAAC (CC BY-NC-SA) validados con usuarios; la clave de cada pictograma
-// ya viene del núcleo (`pictogramaPaso`), así que solo cambia este archivo.
+import React from 'react';
+import type { DireccionFlecha, SimboloHilo, TipoPictograma } from './datos-checkpoints';
 
-import type { ClavePictograma, Flecha as TipoFlecha } from '@orientacion/shared';
-
-interface PropsIcono {
-  tamano: number;
-  color?: string;
-  titulo?: string;
+export function IconoSimboloHilo({
+  simbolo,
+  color,
+  size = 54,
+}: {
+  simbolo: SimboloHilo | string;
+  color: string;
+  size?: number;
+}) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
+      {simbolo === 'triangulo' && <polygon points="24,4 44,42 4,42" fill={color} />}
+      {simbolo === 'circulo' && <circle cx="24" cy="24" r="20" fill={color} />}
+      {simbolo === 'cuadrado' && <rect x="5" y="5" width="38" height="38" rx="4" fill={color} />}
+    </svg>
+  );
 }
 
-const base = (tamano: number, titulo: string | undefined) => ({
-  width: tamano,
-  height: tamano,
-  viewBox: '0 0 100 100',
-  role: titulo ? ('img' as const) : undefined,
-  'aria-label': titulo,
-  'aria-hidden': titulo ? undefined : true,
-});
-
-/** Flecha recta hacia arriba; las demás direcciones se dibujan a partir de trazos. */
-const FLECHA_RECTA = 'M50 6 L88 46 H63 V94 H37 V46 H12 Z';
-
-export function Flecha({ tipo, tamano, color = 'currentColor', titulo }: PropsIcono & { tipo: TipoFlecha }) {
-  const trazo = { fill: 'none', stroke: color, 'stroke-width': 18, 'stroke-linejoin': 'round' as const };
-  switch (tipo) {
-    case 'recto':
-      return (
-        <svg {...base(tamano, titulo)}>
-          <path d={FLECHA_RECTA} fill={color} />
-        </svg>
-      );
-    case 'subir':
-    case 'bajar':
-      return (
-        <svg {...base(tamano, titulo)}>
-          <g transform={tipo === 'bajar' ? 'rotate(180 50 50)' : undefined}>
-            <path d="M50 4 L84 40 H62 V78 H38 V40 H16 Z" fill={color} />
-          </g>
-          <rect x="14" y={tipo === 'bajar' ? 4 : 86} width="72" height="10" rx="3" fill={color} />
-        </svg>
-      );
-    case 'derecha':
-    case 'izquierda':
-      return (
-        <svg {...base(tamano, titulo)}>
-          <g transform={tipo === 'izquierda' ? 'translate(100 0) scale(-1 1)' : undefined}>
-            <path d="M30 96 V58 Q30 36 52 36 H66" {...trazo} />
-            <path d="M62 10 L94 36 L62 62 Z" fill={color} />
-          </g>
-        </svg>
-      );
-    case 'ligeramente_derecha':
-    case 'ligeramente_izquierda':
-      return (
-        <svg {...base(tamano, titulo)}>
-          <g transform={tipo === 'ligeramente_izquierda' ? 'translate(100 0) scale(-1 1)' : undefined}>
-            <path d="M36 96 V64 L62 38" {...trazo} />
-            <path d="M48 20 L84 16 L80 52 Z" fill={color} />
-          </g>
-        </svg>
-      );
-    case 'atras':
-      return (
-        <svg {...base(tamano, titulo)}>
-          <path d="M70 96 V44 Q70 18 46 18 Q24 18 24 44 V58" {...trazo} />
-          <path d="M4 54 L24 88 L44 54 Z" fill={color} />
-        </svg>
-      );
-    case 'llegada':
-      return (
-        <svg {...base(tamano, titulo)}>
-          <path d="M50 96 C34 72 18 58 18 38 A32 32 0 0 1 82 38 C82 58 66 72 50 96 Z" fill={color} />
-          <path d="M35 38 L46 49 L66 28" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      );
+export function IconoFlecha({
+  direccion,
+  size = 48,
+}: {
+  direccion: DireccionFlecha | string;
+  size?: number;
+}) {
+  if (direccion === 'destino') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <polyline points="20 6 9 17 4 12" />
+      </svg>
+    );
   }
+
+  const rotacion: Record<string, number> = {
+    subir: 0,
+    arriba: 0,
+    recto: 0,
+    derecha: 90,
+    abajo: 180,
+    izquierda: -90,
+  };
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="3.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ transform: `rotate(${rotacion[direccion] ?? 0}deg)` }}
+      aria-hidden="true"
+    >
+      <line x1="12" y1="20" x2="12" y2="4" />
+      <polyline points="5 11 12 4 19 11" />
+    </svg>
+  );
 }
 
-export function Pictograma({ clave, tamano, color = 'currentColor', titulo }: PropsIcono & { clave: ClavePictograma }) {
-  const linea = { fill: 'none', stroke: color, 'stroke-width': 7, 'stroke-linejoin': 'round' as const, 'stroke-linecap': 'round' as const };
-  const contenido = (() => {
-    switch (clave) {
-      case 'ascensor':
-        return (
-          <>
-            <rect x="14" y="8" width="72" height="84" rx="8" {...linea} />
-            <path d="M50 20 L66 40 H34 Z" fill={color} />
-            <path d="M50 80 L66 60 H34 Z" fill={color} />
-          </>
-        );
-      case 'escalera':
-      case 'escalones':
-        return <path d="M8 88 H30 V68 H50 V48 H70 V28 H92" {...linea} stroke-width="9" />;
-      case 'rampa':
-        // Cuña de la rampa con el símbolo de silla de ruedas encima.
-        return (
-          <>
-            <path d="M4 94 L96 58 V94 Z" fill={color} />
-            <circle cx="40" cy="10" r="7" fill={color} />
-            <path d="M40 20 V40 H58 L66 58" {...linea} stroke-width="7" />
-            <path d="M30 32 A16 16 0 1 0 56 50" {...linea} stroke-width="6" />
-          </>
-        );
-      case 'aseo':
-      case 'aseos':
-        return (
-          <text x="50" y="68" text-anchor="middle" font-size="48" font-weight="700" fill={color} font-family="system-ui, sans-serif">
-            WC
-          </text>
-        );
-      case 'cafeteria':
-        return (
-          <>
-            <path d="M16 36 H70 V62 Q70 84 48 84 H38 Q16 84 16 62 Z" fill={color} />
-            <path d="M70 44 H78 Q90 44 90 56 Q90 68 76 68 H70" {...linea} />
-            <path d="M32 12 Q38 20 32 28 M48 12 Q54 20 48 28" {...linea} stroke-width="5" />
-          </>
-        );
-      case 'salida':
-      case 'entrada':
-        return (
-          <>
-            <path d="M14 8 H60 V92 H14 Z" {...linea} />
-            <path d="M44 50 H90 M76 34 L92 50 L76 66" {...linea} stroke-width="9" />
-          </>
-        );
-      case 'admision':
-        return (
-          <>
-            <circle cx="50" cy="24" r="12" fill={color} />
-            <path d="M30 60 Q30 40 50 40 Q70 40 70 60 Z" fill={color} />
-            <rect x="8" y="62" width="84" height="12" rx="3" fill={color} />
-            <rect x="16" y="74" width="10" height="18" fill={color} />
-            <rect x="74" y="74" width="10" height="18" fill={color} />
-          </>
-        );
-      case 'sala_espera':
-        return (
-          <path d="M28 12 V58 H72 V90 M28 58 V90 M28 58 H20 M22 40 H72" {...linea} stroke-width="9" />
-        );
-      case 'pantalla':
-        return (
-          <>
-            <rect x="18" y="8" width="64" height="44" rx="6" fill={color} />
-            <text x="50" y="42" text-anchor="middle" font-size="34" font-weight="700" fill="#fff" font-family="Georgia, serif">
-              i
-            </text>
-            <rect x="44" y="52" width="12" height="32" fill={color} />
-            <rect x="24" y="84" width="52" height="8" rx="3" fill={color} />
-          </>
-        );
-      case 'consulta':
-      case 'servicio':
-      case 'radiologia':
-        return (
-          <>
-            <rect x="22" y="6" width="56" height="88" rx="3" {...linea} />
-            <circle cx="64" cy="52" r="5" fill={color} />
-          </>
-        );
-    }
-  })();
-  return <svg {...base(tamano, titulo)}>{contenido}</svg>;
+export function Pictograma({
+  tipo,
+  size = 92,
+}: {
+  tipo: TipoPictograma | string;
+  size?: number;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 80 80"
+      fill="none"
+      stroke="#111827"
+      strokeWidth="3.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="picto-marco"
+    >
+      <rect
+        x="2"
+        y="2"
+        width="76"
+        height="76"
+        rx="14"
+        fill="#FFFFFF"
+        stroke="#111827"
+        strokeWidth="3.5"
+      />
+
+      {(tipo === 'kiosco' || tipo === 'entrada') && (
+        <>
+          <rect x="23" y="12" width="34" height="26" rx="3" fill="#DBEAFE" />
+          <line x1="29" y1="21" x2="51" y2="21" />
+          <line x1="29" y1="29" x2="44" y2="29" />
+          <rect x="28" y="38" width="24" height="28" fill="#E5E7EB" />
+          <rect x="33" y="45" width="14" height="5" fill="#111827" />
+        </>
+      )}
+
+      {tipo === 'ascensor' && (
+        <>
+          <rect x="18" y="20" width="44" height="48" fill="#E5E7EB" />
+          <line x1="40" y1="20" x2="40" y2="68" />
+          <polyline points="28 14 33 8 38 14" />
+          <polyline points="42 8 47 14 52 8" />
+          <circle cx="29" cy="37" r="4" fill="#111827" />
+          <path d="M23 56 V45 H35 V56" fill="#1D4ED8" />
+        </>
+      )}
+
+      {tipo === 'escaleras' && (
+        <>
+          <polyline points="16 62 30 62 30 48 44 48 44 34 58 34 58 20 66 20" strokeWidth="4.2" />
+          <line x1="22" y1="36" x2="42" y2="16" stroke="#1D4ED8" strokeWidth="4" />
+          <polyline points="32 16 42 16 42 26" stroke="#1D4ED8" strokeWidth="4" />
+        </>
+      )}
+
+      {tipo === 'cafeteria' && (
+        <>
+          <path d="M20 34 H50 V48 A14 14 0 0 1 36 62 H34 A14 14 0 0 1 20 48 Z" fill="#FEF3C7" />
+          <path d="M50 37 H57 A6 6 0 0 1 57 49 H50" />
+          <line x1="29" y1="18" x2="29" y2="26" />
+          <line x1="36" y1="16" x2="36" y2="26" />
+          <line x1="43" y1="18" x2="43" y2="26" />
+        </>
+      )}
+
+      {tipo === 'pasillo' && (
+        <>
+          <line x1="14" y1="66" x2="30" y2="18" />
+          <line x1="66" y1="66" x2="50" y2="18" />
+          <line x1="40" y1="62" x2="40" y2="30" stroke="#1D4ED8" strokeWidth="4.5" />
+          <polyline points="32 38 40 30 48 38" stroke="#1D4ED8" strokeWidth="4.5" />
+        </>
+      )}
+
+      {tipo === 'consulta' && (
+        <>
+          <rect x="22" y="14" width="36" height="52" rx="2" fill="#FFEDD5" />
+          <rect x="30" y="22" width="20" height="10" fill="#FFFFFF" />
+          <circle cx="51" cy="43" r="3" fill="#111827" />
+        </>
+      )}
+
+      {tipo === 'seguir-recto' && (
+        <>
+          <circle cx="40" cy="18" r="6" fill="#111827" />
+          <path d="M40 26 V46 L31 64 M40 46 L49 64 M28 36 L40 30 L52 36" strokeWidth="4.5" />
+        </>
+      )}
+
+      {tipo === 'subir-ascensor' && (
+        <>
+          <rect x="16" y="18" width="30" height="46" fill="#DBEAFE" />
+          <line x1="56" y1="60" x2="56" y2="20" stroke="#C2410C" strokeWidth="5" />
+          <polyline points="48 28 56 20 64 28" stroke="#C2410C" strokeWidth="5" />
+        </>
+      )}
+
+      {tipo === 'girar-derecha' && (
+        <path
+          d="M26 62 V36 Q26 26 36 26 H58 M48 16 L58 26 L48 36"
+          stroke="#111827"
+          strokeWidth="5.5"
+        />
+      )}
+
+      {tipo === 'girar-izquierda' && (
+        <path
+          d="M54 62 V36 Q54 26 44 26 H22 M32 16 L22 26 L32 36"
+          stroke="#111827"
+          strokeWidth="5.5"
+        />
+      )}
+
+      {tipo === 'esperar-sentado' && (
+        <>
+          <circle cx="34" cy="20" r="6" fill="#111827" />
+          <path d="M34 28 V45 H50 V62 M24 36 V62 H44" strokeWidth="4.5" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/* Alias compatible con Kiosco, PantallaRuta y SenalesHito */
+export const PictogramaHito = Pictograma;
+
+export function PictogramaAyuda({ size = 48 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="3.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="22" cy="18" r="6" fill="currentColor" />
+      <path d="M12 52 V34 Q12 28 22 28 Q32 28 32 34 V52" />
+      <circle cx="46" cy="22" r="11" fill="#FDE047" stroke="#111827" strokeWidth="3" />
+      <text
+        x="46"
+        y="27"
+        textAnchor="middle"
+        fill="#111827"
+        fontSize="16"
+        fontWeight="900"
+        stroke="none"
+      >
+        ?
+      </text>
+    </svg>
+  );
+}
+
+export function QrSimulado({ valor, size = 76 }: { valor: string; size?: number }) {
+  const celdas = Array.from(
+    { length: 25 },
+    (_, i) => (valor.charCodeAt(i % valor.length) + i * 7) % 2 === 0
+  );
+  return (
+    <svg width={size} height={size} viewBox="0 0 50 50" role="img" aria-label={`QR ${valor}`}>
+      <rect width="50" height="50" fill="#FFFFFF" stroke="#111827" strokeWidth="2.5" />
+      {celdas.map((on, i) =>
+        on ? (
+          <rect
+            key={i}
+            x={(i % 5) * 8 + 5}
+            y={Math.floor(i / 5) * 8 + 5}
+            width="7"
+            height="7"
+            fill="#111827"
+          />
+        ) : null
+      )}
+    </svg>
+  );
 }

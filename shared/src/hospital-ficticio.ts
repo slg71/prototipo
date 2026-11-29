@@ -1,225 +1,529 @@
-// Hospital ficticio de dos plantas para el prototipo.
-//
-// Planta 0 (baja): entrada al oeste, admisión, pasillo principal este-oeste,
-// núcleo de ascensor y escalera en el centro, cafetería, aseos, cuatro
-// consultas y, al este, la zona de radiología tras unos escalones, con una
-// rampa como alternativa accesible.
-//
-// Planta 1: el mismo núcleo de ascensor y escalera, pasillo este-oeste con
-// siete consultas y aseos.
-//
-//   y (norte)
-//   ^
-//   |   0.01  0.03  [asc][esc] cafe            0.05
-//   |  ===================================  ·escalones·  ===
-//   |   0.02  0.04             aseos     \__ rampa ____/
-//   +------------------------------------------------------> x (este)
+import type { CitaSimulada, PaqueteRuta } from './tipos.ts';
 
-import type { Destino, Hospital, Nodo, Pantalla, Recinto, Tramo } from './tipos.ts';
-
-const PASILLO = 2.4;
-const PUERTA = 0.9;
-
-const nodos: Nodo[] = [
-  // --- Planta 0 ---------------------------------------------------------
-  { id: '0-entrada', planta: 0, x: 0, y: 10, referencia: 'entrada' },
-  { id: '0-admision', planta: 0, x: 6, y: 10, referencia: 'admision' },
-  { id: '0-mostrador', planta: 0, x: 6, y: 6 },
-  { id: '0-c14', planta: 0, x: 14, y: 10 },
-  { id: '0-c22', planta: 0, x: 22, y: 10 },
-  { id: '0-vestibulo', planta: 0, x: 30, y: 10, referencia: 'ascensor' },
-  { id: '0-ascensor', planta: 0, x: 30, y: 14, referencia: 'ascensor' },
-  { id: '0-escalera', planta: 0, x: 34, y: 14, referencia: 'escalera' },
-  { id: '0-c38', planta: 0, x: 38, y: 10 },
-  { id: '0-c46', planta: 0, x: 46, y: 10 },
-  { id: '0-escalones', planta: 0, x: 50, y: 10 },
-  { id: '0-rampa-inicio', planta: 0, x: 46, y: 4, referencia: 'rampa' },
-  { id: '0-rampa-fin', planta: 0, x: 56, y: 4 },
-  { id: '0-radiologia', planta: 0, x: 56, y: 10, referencia: 'radiologia' },
-  { id: '0-cafeteria', planta: 0, x: 38, y: 14 },
-  { id: '0-aseos', planta: 0, x: 38, y: 6 },
-  { id: '0-0.01', planta: 0, x: 14, y: 14 },
-  { id: '0-0.02', planta: 0, x: 14, y: 6 },
-  { id: '0-0.03', planta: 0, x: 22, y: 14 },
-  { id: '0-0.04', planta: 0, x: 22, y: 6 },
-  { id: '0-0.05', planta: 0, x: 56, y: 14 },
-
-  // --- Planta 1 ---------------------------------------------------------
-  // Sin referencia: quien llega aquí suele salir del ascensor, y "hasta los
-  // ascensores" le mandaría de vuelta.
-  { id: '1-vestibulo', planta: 1, x: 30, y: 10 },
-  { id: '1-ascensor', planta: 1, x: 30, y: 14, referencia: 'ascensor' },
-  { id: '1-escalera', planta: 1, x: 34, y: 14, referencia: 'escalera' },
-  { id: '1-c14', planta: 1, x: 14, y: 10 },
-  { id: '1-c22', planta: 1, x: 22, y: 10 },
-  { id: '1-c38', planta: 1, x: 38, y: 10 },
-  { id: '1-c46', planta: 1, x: 46, y: 10 },
-  { id: '1-espera', planta: 1, x: 50, y: 10, referencia: 'sala_espera' },
-  { id: '1-1.01', planta: 1, x: 14, y: 14 },
-  { id: '1-1.02', planta: 1, x: 14, y: 6 },
-  { id: '1-1.03', planta: 1, x: 22, y: 14 },
-  { id: '1-1.04', planta: 1, x: 22, y: 6 },
-  { id: '1-1.05', planta: 1, x: 38, y: 14 },
-  { id: '1-1.06', planta: 1, x: 38, y: 6 },
-  { id: '1-1.07', planta: 1, x: 46, y: 14 },
-  { id: '1-aseos', planta: 1, x: 46, y: 6 },
-];
-
-const pasillo = (a: string, b: string, extra: Partial<Tramo> = {}): Tramo => ({
-  a,
-  b,
-  tipo: 'pasillo',
-  ancho: PASILLO,
-  ...extra,
-});
-
-const puerta = (a: string, b: string, extra: Partial<Tramo> = {}): Tramo => ({
-  a,
-  b,
-  tipo: 'puerta',
-  ancho: PUERTA,
-  ...extra,
-});
-
-const tramos: Tramo[] = [
-  // --- Planta 0: pasillo principal, con guía podotáctil hasta el ascensor
-  pasillo('0-entrada', '0-admision', { podotactil: true }),
-  pasillo('0-admision', '0-c14', { podotactil: true }),
-  pasillo('0-c14', '0-c22', { podotactil: true }),
-  pasillo('0-c22', '0-vestibulo', { podotactil: true, asientos: true }),
-  pasillo('0-vestibulo', '0-c38'),
-  pasillo('0-c38', '0-c46'),
-  pasillo('0-vestibulo', '0-ascensor', { podotactil: true }),
-  pasillo('0-vestibulo', '0-escalera'),
-
-  // Zona de radiología: escalones directos o rampa accesible más larga.
-  { a: '0-c46', b: '0-escalones', tipo: 'escalones', ancho: PASILLO },
-  pasillo('0-escalones', '0-radiologia'),
-  pasillo('0-c46', '0-rampa-inicio'),
-  { a: '0-rampa-inicio', b: '0-rampa-fin', tipo: 'rampa', ancho: 1.5, pendiente: 0.06 },
-  pasillo('0-rampa-fin', '0-radiologia'),
-
-  // Puertas de salas, planta 0.
-  puerta('0-admision', '0-mostrador', { ancho: 2 }),
-  puerta('0-c14', '0-0.01'),
-  puerta('0-c14', '0-0.02'),
-  puerta('0-c22', '0-0.03'),
-  puerta('0-c22', '0-0.04'),
-  puerta('0-c38', '0-cafeteria', { ancho: 1.6, puertaPesada: true }),
-  puerta('0-c38', '0-aseos'),
-  puerta('0-radiologia', '0-0.05'),
-
-  // --- Comunicación vertical. `longitud` = coste equivalente en metros.
-  { a: '0-ascensor', b: '1-ascensor', tipo: 'ascensor', ancho: 1.1, nombre: 'A', longitud: 20 },
-  { a: '0-escalera', b: '1-escalera', tipo: 'escalera', ancho: 1.4, longitud: 12 },
-
-  // --- Planta 1
-  pasillo('1-vestibulo', '1-ascensor', { podotactil: true }),
-  pasillo('1-vestibulo', '1-escalera'),
-  pasillo('1-vestibulo', '1-c22', { podotactil: true }),
-  pasillo('1-c22', '1-c14', { podotactil: true }),
-  pasillo('1-vestibulo', '1-c38', { podotactil: true, asientos: true }),
-  pasillo('1-c38', '1-c46', { podotactil: true }),
-  pasillo('1-c46', '1-espera', { asientos: true }),
-  puerta('1-c14', '1-1.01'),
-  puerta('1-c14', '1-1.02'),
-  puerta('1-c22', '1-1.03'),
-  puerta('1-c22', '1-1.04'),
-  puerta('1-c38', '1-1.05'),
-  puerta('1-c38', '1-1.06'),
-  puerta('1-c46', '1-1.07'),
-  puerta('1-c46', '1-aseos'),
-];
-
-const pantallas: Pantalla[] = [
-  // Junto a admisión, mirando hacia el interior (este).
-  { id: 'P0-01', nodo: '0-admision', orientacion: 90 },
-  // Vestíbulo de planta 0, mirando hacia los ascensores (norte).
-  { id: 'P0-02', nodo: '0-vestibulo', orientacion: 0 },
-  // Antes de la zona de radiología, mirando al este.
-  { id: 'P0-03', nodo: '0-c46', orientacion: 90 },
-  // Vestíbulo de planta 1, de frente al salir del ascensor (sur).
-  { id: 'P1-01', nodo: '1-vestibulo', orientacion: 180 },
-];
-
-const consulta = (codigo: string, planta: number): Destino => ({
-  id: `consulta-${codigo}`,
-  nodo: `${planta}-${codigo}`,
-  tipo: 'consulta',
-  codigo,
-  publico: false,
-});
-
-const destinos: Destino[] = [
-  consulta('0.01', 0),
-  consulta('0.02', 0),
-  consulta('0.03', 0),
-  consulta('0.04', 0),
-  consulta('0.05', 0),
-  consulta('1.01', 1),
-  consulta('1.02', 1),
-  consulta('1.03', 1),
-  consulta('1.04', 1),
-  consulta('1.05', 1),
-  consulta('1.06', 1),
-  consulta('1.07', 1),
-  { id: 'admision', nodo: '0-mostrador', tipo: 'admision', codigo: 'Admisión', publico: true },
-  { id: 'cafeteria', nodo: '0-cafeteria', tipo: 'cafeteria', codigo: 'Cafetería', publico: true },
-  { id: 'aseos-0', nodo: '0-aseos', tipo: 'aseo', codigo: 'Aseos', publico: true },
-  { id: 'aseos-1', nodo: '1-aseos', tipo: 'aseo', codigo: 'Aseos', publico: true },
-  { id: 'salida', nodo: '0-entrada', tipo: 'salida', codigo: 'Salida', publico: true },
-];
-
-// Recintos para dibujar el plano (rectángulos en metros). Las salas de 4 m de
-// ancho quedan centradas en el nodo de su puerta, al norte o al sur del pasillo.
-const sala = (id: string, planta: number, x: number, norte: boolean, destino: string): Recinto => ({
-  id,
-  planta,
-  tipo: 'sala',
-  x: x - 2,
-  y: norte ? 12 : 3,
-  ancho: 4,
-  alto: 5,
-  destino,
-});
-
-const recintos: Recinto[] = [
-  // Planta 0
-  { id: '0-pasillo', planta: 0, tipo: 'pasillo', x: 0, y: 8, ancho: 48, alto: 4 },
-  { id: '0-pasillo-radiologia', planta: 0, tipo: 'pasillo', x: 48, y: 8, ancho: 10, alto: 4 },
-  { id: '0-pasillo-rampa', planta: 0, tipo: 'pasillo', x: 44, y: 2, ancho: 14, alto: 4 },
-  { id: '0-bajada-rampa', planta: 0, tipo: 'pasillo', x: 44, y: 6, ancho: 4, alto: 2 },
-  { id: '0-nucleo-ascensor', planta: 0, tipo: 'nucleo', x: 28, y: 12, ancho: 4, alto: 4, etiqueta: 'A' },
-  { id: '0-nucleo-escalera', planta: 0, tipo: 'nucleo', x: 32, y: 12, ancho: 4, alto: 4 },
-  { id: '0-admision', planta: 0, tipo: 'sala', x: 3, y: 2, ancho: 6, alto: 5, destino: 'admision' },
-  sala('0-sala-0.01', 0, 14, true, 'consulta-0.01'),
-  sala('0-sala-0.02', 0, 14, false, 'consulta-0.02'),
-  sala('0-sala-0.03', 0, 22, true, 'consulta-0.03'),
-  sala('0-sala-0.04', 0, 22, false, 'consulta-0.04'),
-  sala('0-cafeteria', 0, 38, true, 'cafeteria'),
-  { ...sala('0-aseos', 0, 38, false, 'aseos-0'), tipo: 'aseo' },
-  sala('0-sala-0.05', 0, 56, true, 'consulta-0.05'),
-
-  // Planta 1
-  { id: '1-pasillo', planta: 1, tipo: 'pasillo', x: 12, y: 8, ancho: 40, alto: 4 },
-  { id: '1-nucleo-ascensor', planta: 1, tipo: 'nucleo', x: 28, y: 12, ancho: 4, alto: 4, etiqueta: 'A' },
-  { id: '1-nucleo-escalera', planta: 1, tipo: 'nucleo', x: 32, y: 12, ancho: 4, alto: 4 },
-  sala('1-sala-1.01', 1, 14, true, 'consulta-1.01'),
-  sala('1-sala-1.02', 1, 14, false, 'consulta-1.02'),
-  sala('1-sala-1.03', 1, 22, true, 'consulta-1.03'),
-  sala('1-sala-1.04', 1, 22, false, 'consulta-1.04'),
-  sala('1-sala-1.05', 1, 38, true, 'consulta-1.05'),
-  sala('1-sala-1.06', 1, 38, false, 'consulta-1.06'),
-  sala('1-sala-1.07', 1, 46, true, 'consulta-1.07'),
-  { ...sala('1-aseos', 1, 46, false, 'aseos-1'), tipo: 'aseo' },
-];
-
-export const hospitalFicticio: Hospital = {
-  nombre: 'Hospital ficticio (prototipo)',
-  plantas: [0, 1],
-  nodos,
-  tramos,
-  pantallas,
-  destinos,
-  recintos,
+export const PAQUETE_RUTA_INICIAL: PaqueteRuta = {
+  version: '2026.11-mvp',
+  centro: 'Hospital General Universitario de Castellón · Consultas Externas',
+  ascensorBloqueBAveriado: false,
+  hilos: {
+    'triangulo-naranja': {
+      id: 'triangulo-naranja',
+      simbolo: 'triangulo',
+      iconoTexto: '▲',
+      colorHex: '#C2410C',
+      colorFondoSuave: '#FFEDD5',
+      nombre: {
+        va: 'Triangle taronja',
+        es: 'Triángulo naranja',
+        en: 'Orange triangle',
+        ar: 'المثلث البرتقالي',
+        ro: 'Triunghiul portocaliu',
+      },
+    },
+    'circulo-azul': {
+      id: 'circulo-azul',
+      simbolo: 'circulo',
+      iconoTexto: '●',
+      colorHex: '#1D4ED8',
+      colorFondoSuave: '#DBEAFE',
+      nombre: {
+        va: 'Cercle blau',
+        es: 'Círculo azul',
+        en: 'Blue circle',
+        ar: 'الدائرة الزرقاء',
+        ro: 'Cercul albastru',
+      },
+    },
+    'cuadrado-verde': {
+      id: 'cuadrado-verde',
+      simbolo: 'cuadrado',
+      iconoTexto: '■',
+      colorHex: '#15803D',
+      colorFondoSuave: '#DCFCE7',
+      nombre: {
+        va: 'Quadrat verd',
+        es: 'Cuadrado verde',
+        en: 'Green square',
+        ar: 'المربع الأخضر',
+        ro: 'Pătratul verde',
+      },
+    },
+  },
+  hitos: {
+    H0: {
+      id: 'H0',
+      numero: 0,
+      codigoCorto: '100',
+      lugar: {
+        va: "Quiosc d'admissió",
+        es: 'Kiosco de admisión',
+        en: 'Check-in kiosk',
+        ar: 'كشك التسجيل',
+        ro: 'Chioșcul de înregistrare',
+      },
+      descripcionVisual: {
+        va: 'Vestíbul principal, al costat del taulell blau.',
+        es: 'Vestíbulo principal, junto al mostrador azul.',
+        en: 'Main lobby, next to the blue desk.',
+        ar: 'البهو الرئيسي، بجانب المكتب الأزرق.',
+        ro: 'Holul principal, lângă ghișeul albastru.',
+      },
+      pictograma: 'kiosco',
+      esHitoAyuda: true,
+      hilosPresentes: [
+        { hiloId: 'triangulo-naranja', flecha: 'recto' },
+        { hiloId: 'circulo-azul', flecha: 'izquierda' },
+        { hiloId: 'cuadrado-verde', flecha: 'derecha' },
+      ],
+    },
+    H1: {
+      id: 'H1',
+      numero: 1,
+      codigoCorto: '101',
+      lugar: {
+        va: 'Ascensors del Bloc B',
+        es: 'Ascensores del Bloque B',
+        en: 'Block B Elevators',
+        ar: 'مصاعد المبنى ب',
+        ro: 'Lifturile Blocului B',
+      },
+      descripcionVisual: {
+        va: 'Dues portes metàl·liques grises amb cartell B.',
+        es: 'Dos puertas metálicas grises con cartel B.',
+        en: 'Two grey metal doors with sign B.',
+        ar: 'بابان معدنيان رماديان مع لافتة B.',
+        ro: 'Două uși metalice gri cu semnul B.',
+      },
+      pictograma: 'ascensor',
+      esHitoAyuda: true,
+      hilosPresentes: [
+        { hiloId: 'triangulo-naranja', flecha: 'subir' },
+        { hiloId: 'cuadrado-verde', flecha: 'recto' },
+      ],
+    },
+    H2: {
+      id: 'H2',
+      numero: 2,
+      codigoCorto: '102',
+      lugar: {
+        va: 'Planta 2, eixida ascensor',
+        es: 'Planta 2, salida ascensor',
+        en: 'Floor 2, elevator exit',
+        ar: 'الطابق 2، مخرج المصعد',
+        ro: 'Etajul 2, ieșirea din lift',
+      },
+      descripcionVisual: {
+        va: 'Passadís ampli amb la cafeteria al fons.',
+        es: 'Pasillo amplio con la cafetería al fondo.',
+        en: 'Wide corridor with the cafeteria ahead.',
+        ar: 'ممر واسع مع الكافتيريا في الخلف.',
+        ro: 'Coridor larg cu cafeneaua în față.',
+      },
+      pictograma: 'cafeteria',
+      esHitoAyuda: false,
+      hilosPresentes: [{ hiloId: 'triangulo-naranja', flecha: 'derecha' }],
+    },
+    H3: {
+      id: 'H3',
+      numero: 3,
+      codigoCorto: '103',
+      lugar: {
+        va: 'Passadís de consultes 10-20',
+        es: 'Pasillo de consultas 10-20',
+        en: 'Rooms 10-20 corridor',
+        ar: 'ممر العيادات 10-20',
+        ro: 'Coridorul cabinetelor 10-20',
+      },
+      descripcionVisual: {
+        va: 'Cadires blaves a la paret dreta i números grans.',
+        es: 'Sillas azules en la pared derecha y números grandes.',
+        en: 'Blue chairs on the right wall and large numbers.',
+        ar: 'كراسي زرقاء على الجدار الأيمن وأرقام كبيرة.',
+        ro: 'Scaune albastre pe peretele drept și numere mari.',
+      },
+      pictograma: 'pasillo',
+      esHitoAyuda: true,
+      hilosPresentes: [{ hiloId: 'triangulo-naranja', flecha: 'recto' }],
+    },
+    H4: {
+      id: 'H4',
+      numero: 4,
+      codigoCorto: '104',
+      lugar: {
+        va: 'Consulta 14',
+        es: 'Consulta 14',
+        en: 'Room 14',
+        ar: 'عيادة 14',
+        ro: 'Cabinetul 14',
+      },
+      descripcionVisual: {
+        va: 'Segona porta a l’esquerra amb número 14 en taronja.',
+        es: 'Segunda puerta a la izquierda con número 14 en naranja.',
+        en: 'Second door on the left with number 14 in orange.',
+        ar: 'الباب الثاني على اليسار برقم 14 باللون البرتقالي.',
+        ro: 'A doua ușă pe stânga cu numărul 14 în portocaliu.',
+      },
+      pictograma: 'consulta',
+      esHitoAyuda: false,
+      hilosPresentes: [{ hiloId: 'triangulo-naranja', flecha: 'izquierda' }],
+    },
+    H5: {
+      id: 'H5',
+      numero: 5,
+      codigoCorto: '105',
+      lugar: {
+        va: 'Consulta 18',
+        es: 'Consulta 18',
+        en: 'Room 18',
+        ar: 'عيادة 18',
+        ro: 'Cabinetul 18',
+      },
+      descripcionVisual: {
+        va: 'Quarta porta a la dreta, al final del passadís.',
+        es: 'Cuarta puerta a la derecha, al final del pasillo.',
+        en: 'Fourth door on the right, at the end of the hall.',
+        ar: 'الباب الرابع على اليمين، في نهاية الممر.',
+        ro: 'A patra ușă pe dreapta, la capătul coridorului.',
+      },
+      pictograma: 'consulta',
+      esHitoAyuda: false,
+      hilosPresentes: [{ hiloId: 'triangulo-naranja', flecha: 'derecha' }],
+    },
+  },
+  destinos: {
+    'B2-14': {
+      id: 'B2-14',
+      codigoCorto: '4821',
+      edificio: 'Consultas Externas',
+      bloque: 'B',
+      planta: '2',
+      consulta: '14',
+      hiloId: 'triangulo-naranja',
+      pasosAccesibles: [
+        {
+          hitoId: 'H0',
+          numeroHito: 0,
+          lugar: {
+            va: 'Quiosc',
+            es: 'Kiosco',
+            en: 'Kiosk',
+            ar: 'الكشك',
+            ro: 'Chioșc',
+          },
+          accion: {
+            va: 'Vosté és ací. Seguisca recte cap al Bloc B.',
+            es: 'Usted está aquí. Siga recto hacia el Bloque B.',
+            en: 'You are here. Go straight toward Block B.',
+            ar: 'أنت هنا. سر مباشرة نحو المبنى ب.',
+            ro: 'Sunteți aici. Mergeți drept spre Blocul B.',
+          },
+          descripcionVisual: {
+            va: 'Vestíbul principal, al costat del taulell blau.',
+            es: 'Vestíbulo principal, junto al mostrador azul.',
+            en: 'Main lobby, next to the blue desk.',
+            ar: 'البهو الرئيسي، بجانب المكتب الأزرق.',
+            ro: 'Holul principal, lângă ghișeul albastru.',
+          },
+          pictograma: 'kiosco',
+          flecha: 'recto',
+        },
+        {
+          hitoId: 'H1',
+          numeroHito: 1,
+          lugar: {
+            va: 'Ascensors del Bloc B',
+            es: 'Ascensores del Bloque B',
+            en: 'Block B Elevators',
+            ar: 'مصاعد المبنى ب',
+            ro: 'Lifturile Blocului B',
+          },
+          accion: {
+            va: 'Puge a la PLANTA 2 amb l’ascensor.',
+            es: 'Suba a la PLANTA 2 en el ascensor.',
+            en: 'Take the elevator up to FLOOR 2.',
+            ar: 'اصعد إلى الطابق 2 بالمصعد.',
+            ro: 'Urcați la ETAJUL 2 cu liftul.',
+          },
+          descripcionVisual: {
+            va: 'Dues portes metàl·liques grises amb cartell B.',
+            es: 'Dos puertas metálicas grises con cartel B.',
+            en: 'Two grey metal doors with sign B.',
+            ar: 'بابان معدنيان رماديان مع لافتة B.',
+            ro: 'Două uși metalice gri cu semnul B.',
+          },
+          pictograma: 'ascensor',
+          flecha: 'subir',
+          usaAscensor: true,
+        },
+        {
+          hitoId: 'H2',
+          numeroHito: 2,
+          lugar: {
+            va: 'Planta 2, eixida',
+            es: 'Planta 2, salida',
+            en: 'Floor 2, exit',
+            ar: 'الطابق 2، المخرج',
+            ro: 'Etajul 2, ieșire',
+          },
+          accion: {
+            va: 'Gire a la DRETA. Passe pel costat de la CAFETERIA.',
+            es: 'Gire a la DERECHA. Pase junto a la CAFETERÍA.',
+            en: 'Turn RIGHT. Pass next to the CAFETERIA.',
+            ar: 'انعطف يميناً. مر بجانب الكافتيريا.',
+            ro: 'Virați la DREAPTA. Treceți pe lângă CAFENEA.',
+          },
+          descripcionVisual: {
+            va: 'Passadís ampli amb la cafeteria al fons.',
+            es: 'Pasillo amplio con la cafetería al fondo.',
+            en: 'Wide corridor with the cafeteria ahead.',
+            ar: 'ممر واسع مع الكافتيريا في الخلف.',
+            ro: 'Coridor larg cu cafeneaua în față.',
+          },
+          pictograma: 'cafeteria',
+          flecha: 'derecha',
+        },
+        {
+          hitoId: 'H3',
+          numeroHito: 3,
+          lugar: {
+            va: 'Passadís de consultes',
+            es: 'Pasillo de consultas',
+            en: 'Consultation corridor',
+            ar: 'ممر العيادات',
+            ro: 'Coridorul cabinetelor',
+          },
+          accion: {
+            va: 'Seguisca fins a la consulta 14.',
+            es: 'Siga hasta la consulta 14.',
+            en: 'Continue to room 14.',
+            ar: 'تابع السير حتى عيادة 14.',
+            ro: 'Continuați până la cabinetul 14.',
+          },
+          descripcionVisual: {
+            va: 'Cadires blaves a la paret dreta i números grans.',
+            es: 'Sillas azules en la pared derecha y números grandes.',
+            en: 'Blue chairs on the right wall and large numbers.',
+            ar: 'كراسي زرقاء على الجدار الأيمن وأرقام كبيرة.',
+            ro: 'Scaune albastre pe peretele drept și numere mari.',
+          },
+          pictograma: 'pasillo',
+          flecha: 'recto',
+        },
+        {
+          hitoId: 'H4',
+          numeroHito: 4,
+          lugar: {
+            va: 'Consulta 14',
+            es: 'Consulta 14',
+            en: 'Room 14',
+            ar: 'عيادة 14',
+            ro: 'Cabinetul 14',
+          },
+          accion: {
+            va: 'Segona porta a l’esquerra. Espere assegut.',
+            es: 'Segunda puerta a la izquierda. Espere sentado.',
+            en: 'Second door on the left. Please sit and wait.',
+            ar: 'الباب الثاني على اليسار. انتظر جالساً.',
+            ro: 'A doua ușă pe stânga. Așteptați așezat.',
+          },
+          descripcionVisual: {
+            va: 'Segona porta a l’esquerra amb número 14 en taronja.',
+            es: 'Segunda puerta a la izquierda con número 14 en naranja.',
+            en: 'Second door on the left with number 14 in orange.',
+            ar: 'الباب الثاني على اليسار برقم 14 باللون البرتقالي.',
+            ro: 'A doua ușă pe stânga cu numărul 14 în portocaliu.',
+          },
+          pictograma: 'consulta',
+          flecha: 'izquierda',
+        },
+      ],
+      pasosRapidos: [
+        {
+          hitoId: 'H0',
+          numeroHito: 0,
+          lugar: { va: 'Quiosc', es: 'Kiosco', en: 'Kiosk', ar: 'الكشك', ro: 'Chioșc' },
+          accion: {
+            va: 'Vosté és ací. Pujada ràpida per escales centrals.',
+            es: 'Usted está aquí. Subida rápida por escaleras centrales.',
+            en: 'You are here. Quick route via central stairs.',
+            ar: 'أنت هنا. صعود سريع عبر الدرج المركزي.',
+            ro: 'Sunteți aici. Urcare rapidă pe scările centrale.',
+          },
+          descripcionVisual: {
+            va: 'Escales amples amb passamà doble a la dreta.',
+            es: 'Escaleras anchas con pasamanos doble a la derecha.',
+            en: 'Wide stairs with double handrail on the right.',
+            ar: 'درج واسع بدرابزين مزدوج على اليمين.',
+            ro: 'Scări late cu balustradă dublă pe dreapta.',
+          },
+          pictograma: 'escaleras',
+          flecha: 'subir',
+        },
+        {
+          hitoId: 'H3',
+          numeroHito: 3,
+          lugar: {
+            va: 'Passadís de consultes',
+            es: 'Pasillo de consultas',
+            en: 'Consultation corridor',
+            ar: 'ممر العيادات',
+            ro: 'Coridorul cabinetelor',
+          },
+          accion: {
+            va: 'Seguisca fins a la consulta 14.',
+            es: 'Siga hasta la consulta 14.',
+            en: 'Continue to room 14.',
+            ar: 'تابع السير حتى عيادة 14.',
+            ro: 'Continuați până la cabinetul 14.',
+          },
+          descripcionVisual: {
+            va: 'Cadires blaves a la paret dreta.',
+            es: 'Sillas azules en la pared derecha.',
+            en: 'Blue chairs on the right wall.',
+            ar: 'كراسي زرقاء على الجدار الأيمن.',
+            ro: 'Scaune albastre pe peretele drept.',
+          },
+          pictograma: 'pasillo',
+          flecha: 'recto',
+        },
+        {
+          hitoId: 'H4',
+          numeroHito: 4,
+          lugar: { va: 'Consulta 14', es: 'Consulta 14', en: 'Room 14', ar: 'عيادة 14', ro: 'Cabinetul 14' },
+          accion: {
+            va: 'Segona porta a l’esquerra. Espere assegut.',
+            es: 'Segunda puerta a la izquierda. Espere sentado.',
+            en: 'Second door on the left. Please sit and wait.',
+            ar: 'الباب الثاني على اليسار. انتظر جالساً.',
+            ro: 'A doua ușă pe stânga. Așteptați așezat.',
+          },
+          descripcionVisual: {
+            va: 'Segona porta a l’esquerra amb número 14 en taronja.',
+            es: 'Segunda puerta a la izquierda con número 14 en naranja.',
+            en: 'Second door on the left with number 14 in orange.',
+            ar: 'الباب الثاني على اليسار برقم 14 باللون البرتقالي.',
+            ro: 'A doua ușă pe stânga cu numărul 14 în portocaliu.',
+          },
+          pictograma: 'consulta',
+          flecha: 'izquierda',
+        },
+      ],
+    },
+    'B2-18': {
+      id: 'B2-18',
+      codigoCorto: '4825',
+      edificio: 'Consultas Externas',
+      bloque: 'B',
+      planta: '2',
+      consulta: '18',
+      hiloId: 'triangulo-naranja',
+      pasosAccesibles: [
+        {
+          hitoId: 'H0',
+          numeroHito: 0,
+          lugar: { va: 'Quiosc', es: 'Kiosco', en: 'Kiosk', ar: 'الكشك', ro: 'Chioșc' },
+          accion: {
+            va: 'Vosté és ací. Seguisca recte cap al Bloc B.',
+            es: 'Usted está aquí. Siga recto hacia el Bloque B.',
+            en: 'You are here. Go straight toward Block B.',
+            ar: 'أنت هنا. سر مباشرة نحو المبنى ب.',
+            ro: 'Sunteți aici. Mergeți drept spre Blocul B.',
+          },
+          descripcionVisual: {
+            va: 'Vestíbul principal, al costat del taulell blau.',
+            es: 'Vestíbulo principal, junto al mostrador azul.',
+            en: 'Main lobby, next to the blue desk.',
+            ar: 'البهو الرئيسي، بجانب المكتب الأزرق.',
+            ro: 'Holul principal, lângă ghișeul albastru.',
+          },
+          pictograma: 'kiosco',
+          flecha: 'recto',
+        },
+        {
+          hitoId: 'H1',
+          numeroHito: 1,
+          lugar: {
+            va: 'Ascensors del Bloc B',
+            es: 'Ascensores del Bloque B',
+            en: 'Block B Elevators',
+            ar: 'مصاعد المبنى ب',
+            ro: 'Lifturile Blocului B',
+          },
+          accion: {
+            va: 'Puge a la PLANTA 2 amb l’ascensor.',
+            es: 'Suba a la PLANTA 2 en el ascensor.',
+            en: 'Take the elevator up to FLOOR 2.',
+            ar: 'اصعد إلى الطابق 2 بالمصعد.',
+            ro: 'Urcați la ETAJUL 2 cu liftul.',
+          },
+          descripcionVisual: {
+            va: 'Dues portes metàl·liques grises amb cartell B.',
+            es: 'Dos puertas metálicas grises con cartel B.',
+            en: 'Two grey metal doors with sign B.',
+            ar: 'بابان معدنيان رماديان مع لافتة B.',
+            ro: 'Două uși metalice gri cu semnul B.',
+          },
+          pictograma: 'ascensor',
+          flecha: 'subir',
+          usaAscensor: true,
+        },
+        {
+          hitoId: 'H3',
+          numeroHito: 3,
+          lugar: {
+            va: 'Passadís de consultes',
+            es: 'Pasillo de consultas',
+            en: 'Consultation corridor',
+            ar: 'ممر العيادات',
+            ro: 'Coridorul cabinetelor',
+          },
+          accion: {
+            va: 'Seguisca fins al final del passadís (consulta 18).',
+            es: 'Siga hasta el final del pasillo (consulta 18).',
+            en: 'Continue to the end of the corridor (room 18).',
+            ar: 'تابع السير حتى نهاية الممر (عيادة 18).',
+            ro: 'Continuați până la capătul coridorului (cabinetul 18).',
+          },
+          descripcionVisual: {
+            va: 'Cadires blaves a la paret dreta i números grans.',
+            es: 'Sillas azules en la pared derecha y números grandes.',
+            en: 'Blue chairs on the right wall and large numbers.',
+            ar: 'كراسي زرقاء على الجدار الأيمن وأرقام كبيرة.',
+            ro: 'Scaune albastre pe peretele drept și numere mari.',
+          },
+          pictograma: 'pasillo',
+          flecha: 'recto',
+        },
+        {
+          hitoId: 'H5',
+          numeroHito: 5,
+          lugar: { va: 'Consulta 18', es: 'Consulta 18', en: 'Room 18', ar: 'عيادة 18', ro: 'Cabinetul 18' },
+          accion: {
+            va: 'Quarta porta a la dreta. Espere assegut.',
+            es: 'Cuarta puerta a la derecha. Espere sentado.',
+            en: 'Fourth door on the right. Please sit and wait.',
+            ar: 'الباب الرابع على اليمين. انتظر جالساً.',
+            ro: 'A patra ușă pe dreapta. Așteptați așezat.',
+          },
+          descripcionVisual: {
+            va: 'Quarta porta a la dreta amb número 18 en taronja.',
+            es: 'Cuarta puerta a la derecha con número 18 en naranja.',
+            en: 'Fourth door on the right with number 18 in orange.',
+            ar: 'الباب الرابع على اليمين برقم 18 باللون البرتقالي.',
+            ro: 'A patra ușă pe dreapta cu numărul 18 în portocaliu.',
+          },
+          pictograma: 'consulta',
+          flecha: 'derecha',
+        },
+      ],
+    },
+  },
 };
+
+export const CITAS_DEMO_INICIALES: CitaSimulada[] = [
+  {
+    id: 'CITA-1',
+    sipEnmascarado: 'SIP •••• 7492',
+    hora: '10:30',
+    destinoId: 'B2-14',
+  },
+];

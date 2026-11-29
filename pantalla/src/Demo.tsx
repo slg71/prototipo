@@ -1,323 +1,372 @@
-// Demo que se reproduce sola (?vista=demo), pensada para quien presenta.
-//
-// Recorre el caso completo con subtítulos para el público: una paciente en
-// silla de ruedas, un cambio de consulta mientras sube en el ascensor, una
-// petición de ayuda, el ascensor averiado y otro paciente en valenciano.
-// Funciona sin servidor: la API va en memoria (ver api.ts) y se usa la misma
-// pantalla real (Kiosco), a la que se le "introducen" tarjetas y se le
-// pulsan botones como lo haría una persona.
+import React, { useEffect, useState } from 'react';
+import {
+  CHECKPOINTS,
+  ETIQUETAS_IDIOMA,
+  HILOS,
+  type Idioma,
+  TEXTOS_INTERFAZ,
+  TICKETS_SIMULADOS,
+  type TicketSimulado,
+} from './datos-checkpoints';
+import {
+  IconoFlecha,
+  IconoSimboloHilo,
+  Pictograma,
+  PictogramaAyuda,
+  QrSimulado,
+} from './iconos';
+import { hablarTexto, vibrarConfirmacion } from './voz';
 
-import { hospitalFicticio as H, idTramo, type Evento } from '@orientacion/shared';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, useEventos } from './api.ts';
-import { Escenario } from './Escenario.tsx';
-import { Kiosco } from './Kiosco.tsx';
-import { textosUI } from './textos-ui.ts';
-import { hayVoces, silenciar } from './voz.ts';
-
-const t = textosUI.es;
-const ID_ASCENSOR = idTramo(H.tramos.find((x) => x.tipo === 'ascensor')!);
-const LUCIA = '10000001'; // silla de ruedas, consulta 1.03, castellano
-const PERE = '10000002'; // sin problemas de movilidad, consulta 0.05, valenciano
-
-const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Resalta un botón de la pantalla como si se tocara y lo pulsa. */
-async function tocar(selector: string): Promise<void> {
-  const boton = document.querySelector<HTMLButtonElement>(`.demo-pantalla ${selector}`);
-  if (!boton) return;
-  boton.classList.add('demo-pulsado');
-  await espera(700);
-  boton.classList.remove('demo-pulsado');
-  boton.click();
-}
-
-interface Paso {
-  pantalla: string;
-  titulo: string;
-  texto: string;
-  /** Qué ocurre al empezar el paso (después de mostrar la pantalla). */
-  accion?: () => Promise<unknown> | void;
-  /** Cuánto dura el paso, en milisegundos, antes de pasar al siguiente. */
-  duracion: number;
-}
-
-const GUION: Paso[] = [
-  {
-    pantalla: 'P0-01',
-    titulo: 'Pantalla de orientación en reposo',
-    texto:
-      'Junto a admisión. Muestra dónde está la persona y pide la tarjeta SIP. Hay una pantalla en cada punto donde hay que decidir hacia dónde ir.',
-    duracion: 8000,
-  },
-  {
-    pantalla: 'P0-01',
-    titulo: 'Lucía introduce su tarjeta SIP',
-    texto:
-      'Lucía va en silla de ruedas a la consulta 1.03, en la planta 1. La pantalla no le da todo el recorrido: solo el primer tramo, hasta los ascensores, donde hay otra pantalla.',
-    accion: () => api.simularTarjeta('P0-01', LUCIA),
-    duracion: 13000,
-  },
-  {
-    pantalla: 'P0-02',
-    titulo: 'Vestíbulo de los ascensores',
-    texto:
-      'Lucía vuelve a introducir su tarjeta. Como va en silla de ruedas, la ruta usa el ascensor A, nunca la escalera. El tramo acaba en la pantalla de la planta 1.',
-    accion: async () => {
-      await espera(1500);
-      await api.simularTarjeta('P0-02', LUCIA);
-    },
-    duracion: 13000,
-  },
-  {
-    pantalla: 'P1-01',
-    titulo: 'Mientras sube, cambian su consulta',
-    texto:
-      'El sistema de citas del hospital cambia la consulta de Lucía de la 1.03 a la 1.05. El cambio llega al momento a todas las pantallas.',
-    accion: () => api.actualizarPaciente(LUCIA, { destino: 'consulta-1.05' }),
-    duracion: 7000,
-  },
-  {
-    pantalla: 'P1-01',
-    titulo: 'La pantalla de la planta 1 la avisa',
-    texto:
-      'Al salir del ascensor, Lucía introduce su tarjeta. Lo primero que ve y oye es el cambio de consulta, antes de la ruta. Lo dice dos veces.',
-    accion: () => api.simularTarjeta('P1-01', LUCIA),
-    duracion: 10000,
-  },
-  {
-    pantalla: 'P1-01',
-    titulo: 'Camino a la nueva consulta',
-    texto:
-      'Lucía pulsa «Aceptar» y la pantalla le indica el camino a la consulta 1.05: flecha, pictograma, texto claro, mapa orientado hacia donde mira y voz.',
-    accion: () => tocar('.boton-principal'),
-    duracion: 11000,
-  },
-  {
-    pantalla: 'P0-02',
-    titulo: 'Alguien necesita ayuda',
-    texto: 'En el vestíbulo, un visitante desorientado pulsa «Necesito ayuda». No hace falta identificarse.',
-    accion: async () => {
-      await espera(1500);
-      await tocar('.boton-ayuda');
-    },
-    duracion: 9000,
-  },
-  {
-    pantalla: 'P0-02',
-    titulo: 'El personal responde',
-    texto:
-      'El aviso llega a la consola del puesto de información con el punto exacto (P0-02). Al pulsar «Voy», la pantalla le dice que alguien va de camino.',
-    accion: async () => {
-      const ayuda = (await api.estado()).ayudas.find((a) => a.pantalla === 'P0-02');
-      if (ayuda) await api.actualizarAyuda(ayuda.id, 'en_camino');
-    },
-    duracion: 8000,
-  },
-  {
-    pantalla: 'P0-02',
-    titulo: 'Aviso resuelto',
-    texto: 'Cuando el personal marca el aviso como resuelto, la pantalla vuelve al reposo y borra todo.',
-    accion: async () => {
-      const ayuda = (await api.estado()).ayudas.find((a) => a.pantalla === 'P0-02');
-      if (ayuda) await api.actualizarAyuda(ayuda.id, 'cerrada');
-    },
-    duracion: 5000,
-  },
-  {
-    pantalla: 'P0-02',
-    titulo: 'Otro día: el ascensor está averiado',
-    texto:
-      'El personal marca el ascensor A como averiado. Lucía introduce su tarjeta: la pantalla no la manda por la escalera; le dice que no hay camino sin escaleras y le ofrece ayuda.',
-    accion: async () => {
-      await api.cambiarTramo(ID_ASCENSOR, true);
-      await espera(1500);
-      await api.simularTarjeta('P0-02', LUCIA);
-    },
-    duracion: 12000,
-  },
-  {
-    pantalla: 'P0-03',
-    titulo: 'En valenciano, y avisando de los escalones',
-    texto:
-      'Pere eligió valenciano al sacar su ticket y no tiene problemas de movilidad. Cada pantalla le habla en su idioma y le avisa de los escalones antes de radiología.',
-    accion: async () => {
-      await api.cambiarTramo(ID_ASCENSOR, false);
-      await espera(1500);
-      await api.simularTarjeta('P0-03', PERE);
-    },
-    duracion: 13000,
-  },
-  {
-    pantalla: 'P0-03',
-    titulo: 'Fin de la demostración',
-    texto: 'Se puede volver a reproducir, o ver el plano completo del hospital y el modelo 3D de la pantalla.',
-    duracion: 0,
-  },
-];
-
-const nombreDestino = (id: string) => t.nombreDestino(H.destinos.find((d) => d.id === id)!);
-const TICKETS: Record<string, string> = { [LUCIA]: 'A-001 (Lucía)', [PERE]: 'A-002 (Pere)' };
-const hora = () => new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-/** Traduce un evento del servidor a una línea legible para el público. */
-function describir(e: Evento): string | null {
-  switch (e.tipo) {
-    case 'tarjeta':
-      return `Lectura de tarjeta SIP en ${e.pantalla} · ticket ${TICKETS[e.sip] ?? e.sip}`;
-    case 'paciente':
-      return e.paciente.cambio && !e.paciente.cambio.avisado
-        ? `Sistema de citas: ticket ${e.paciente.ticket} pasa de ${nombreDestino(e.paciente.cambio.anterior)} a ${nombreDestino(e.paciente.destino)}`
-        : e.paciente.cambio?.avisado
-          ? `Pantalla: cambio de consulta avisado al ticket ${e.paciente.ticket}`
-          : null;
-    case 'ayuda':
-      return e.ayuda.estado === 'pendiente'
-        ? `Consola del personal: aviso de ayuda en ${e.ayuda.pantalla}`
-        : e.ayuda.estado === 'en_camino'
-          ? `Personal: «Voy» a ${e.ayuda.pantalla}`
-          : `Personal: aviso de ${e.ayuda.pantalla} resuelto`;
-    case 'tramos':
-      return e.cerrados.includes(ID_ASCENSOR) ? 'Mantenimiento: ascensor A averiado' : 'Mantenimiento: ascensor A en servicio';
-  }
-}
+const ETIQUETA_FLECHA: Record<string, string> = {
+  subir: 'Subir',
+  recto: 'Recto',
+  derecha: 'Derecha',
+  izquierda: 'Izquierda',
+};
 
 export function Demo() {
-  const [indice, setIndice] = useState(0);
-  const [reproduciendo, setReproduciendo] = useState(false);
-  const [conVoz, setConVoz] = useState(true);
-  const [registro, setRegistro] = useState<{ hora: string; texto: string }[]>([]);
-  const [ronda, setRonda] = useState(0); // fuerza a recrear la pantalla al reiniciar
-  const [sinVoces, setSinVoces] = useState(false);
-  const ejecutado = useRef(-1);
-  const paso = GUION[indice]!;
+  const [idioma, setIdioma] = useState<Idioma>('es');
+  const [checkpointIndex, setCheckpointIndex] = useState(1);
+  const [ticketActivo, setTicketActivo] = useState<TicketSimulado | null>(null);
+  const [ayudaSolicitada, setAyudaSolicitada] = useState(false);
+  const [escalaTexto, setEscalaTexto] = useState<'normal' | 'grande' | 'muy-grande'>('normal');
+  const [altoContraste, setAltoContraste] = useState(false);
 
-  useEventos((e) => {
-    // El estado inicial de "reiniciar" no interesa en el registro.
-    if (e.tipo === 'tramos' && e.cerrados.length === 0 && ejecutado.current < 1) return;
-    const texto = describir(e);
-    if (texto) setRegistro((r) => [{ hora: hora(), texto }, ...r].slice(0, 12));
-  });
-
-  useEffect(() => silenciar(!conVoz), [conVoz]);
   useEffect(() => {
-    hayVoces().then((hay) => setSinVoces(!hay));
-  }, []);
-  useEffect(() => () => silenciar(false), []);
+    document.documentElement.dataset.escala = escalaTexto;
+  }, [escalaTexto]);
 
-  // Ejecuta la acción de cada paso una sola vez, cuando la pantalla ya está montada.
   useEffect(() => {
-    if (ejecutado.current === indice) return;
-    ejecutado.current = indice;
-    const accion = paso.accion;
-    if (!accion) return;
-    const temporizador = setTimeout(() => void accion(), 600);
-    return () => clearTimeout(temporizador);
-  }, [indice, ronda]);
+    document.documentElement.dataset.contraste = altoContraste ? 'alto' : 'normal';
+  }, [altoContraste]);
 
-  // Avance automático.
-  useEffect(() => {
-    if (!reproduciendo) return;
-    if (indice >= GUION.length - 1) {
-      setReproduciendo(false);
+  const checkpoint = CHECKPOINTS[checkpointIndex];
+  const t = TEXTOS_INTERFAZ[idioma];
+
+  const cambiarCheckpoint = (nuevoIdx: number) => {
+    setCheckpointIndex(nuevoIdx);
+    setTicketActivo(null);
+    setAyudaSolicitada(false);
+  };
+
+  const simularLecturaTicket = (ticket: TicketSimulado) => {
+    setTicketActivo(ticket);
+    vibrarConfirmacion();
+    const aviso = ticket.avisoCambioSala ? `${ticket.avisoCambioSala[idioma]}. ` : '';
+    hablarTexto(`${aviso}${ticket.siguientePaso[idioma]}`, idioma, 0.95);
+  };
+
+  const activarAyuda = () => {
+    setAyudaSolicitada(true);
+    vibrarConfirmacion();
+    hablarTexto(`${t.ayudaEnviadaTitulo}. ${t.ayudaEnviadaSub}`, idioma, 0.95);
+  };
+
+  const leerCheckpointEnVozAlta = () => {
+    if (ticketActivo) {
+      const aviso = ticketActivo.avisoCambioSala ? `${ticketActivo.avisoCambioSala[idioma]}. ` : '';
+      hablarTexto(`${aviso}${ticketActivo.siguientePaso[idioma]}`, idioma, 0.95);
       return;
     }
-    const temporizador = setTimeout(() => setIndice((i) => i + 1), paso.duracion);
-    return () => clearTimeout(temporizador);
-  }, [reproduciendo, indice]);
 
-  async function reiniciar(reproducir: boolean) {
-    await api.reiniciar();
-    ejecutado.current = -1;
-    setRegistro([]);
-    setIndice(0);
-    setRonda((r) => r + 1);
-    setReproduciendo(reproducir);
-  }
-
-  const fin = indice >= GUION.length - 1;
+    const rutasTexto = checkpoint.hilosPresentes
+      .map((hp) => `${HILOS[hp.hiloId].nombre[idioma]}: ${hp.indicacionCorta[idioma]}`)
+      .join('. ');
+    hablarTexto(
+      `Cartel ${checkpoint.numero}. ${checkpoint.lugar[idioma]}. ${rutasTexto}`,
+      idioma,
+      0.95
+    );
+  };
 
   return (
-    <div class="demo">
-      <header class="demo-subtitulo" aria-live="polite">
-        <span class="demo-numero">
-          {indice + 1} / {GUION.length}
-        </span>
-        <div>
-          <h1>{paso.titulo}</h1>
-          <p>{paso.texto}</p>
+    <div className="pantalla-checkpoint-app" dir={idioma === 'ar' ? 'rtl' : 'ltr'}>
+      {/* 1. Barra de comodidad visual (tamaño de letra y alto contraste) */}
+      <div className="no-imprimir barra-accesibilidad" role="region" aria-label="Comodidad visual">
+        <div className="grupo-accesibilidad">
+          <span className="etiqueta-accesibilidad">Letra:</span>
+          <button
+            type="button"
+            className="btn-opcion-visual"
+            aria-pressed={escalaTexto === 'normal'}
+            onClick={() => setEscalaTexto('normal')}
+          >
+            Normal
+          </button>
+          <button
+            type="button"
+            className="btn-opcion-visual"
+            aria-pressed={escalaTexto === 'grande'}
+            onClick={() => setEscalaTexto('grande')}
+          >
+            Grande
+          </button>
+          <button
+            type="button"
+            className="btn-opcion-visual"
+            aria-pressed={escalaTexto === 'muy-grande'}
+            onClick={() => setEscalaTexto('muy-grande')}
+          >
+            Muy grande
+          </button>
         </div>
-      </header>
 
-      <main class="demo-cuerpo">
-        <section class="demo-pantalla" aria-label={`Pantalla ${paso.pantalla}`}>
-          <Escenario clase="marco-demo">
-            <Kiosco key={`${paso.pantalla}-${ronda}`} idPantalla={paso.pantalla} />
-          </Escenario>
-        </section>
-        <aside class="demo-lateral">
-          <h2>Dónde estamos</h2>
-          <p class="demo-punto">
-            Pantalla <strong>{paso.pantalla}</strong>
+        <button
+          type="button"
+          className="btn-opcion-visual"
+          aria-pressed={altoContraste}
+          onClick={() => setAltoContraste((prev) => !prev)}
+        >
+          {altoContraste ? '☀️ Contraste normal' : '◑ Alto contraste'}
+        </button>
+      </div>
+
+      {/* 2. Selector de idioma claro */}
+      <div
+        className="no-imprimir selector-idiomas-limpio"
+        style={{ marginBottom: '1rem' }}
+        role="group"
+        aria-label="Seleccionar idioma"
+      >
+        {(Object.keys(ETIQUETAS_IDIOMA) as Idioma[]).map((lang) => (
+          <button
+            key={lang}
+            type="button"
+            className={idioma === lang ? 'btn btn-primario' : 'btn btn-secundario'}
+            aria-pressed={idioma === lang}
+            onClick={() => setIdioma(lang)}
+          >
+            {ETIQUETAS_IDIOMA[lang]}
+          </button>
+        ))}
+      </div>
+
+      {/* 3. Controles de simulación separados para no recargar la vista */}
+      <details className="no-imprimir bloque-simulacion">
+        <summary>
+          <span>⚙️ Cambiar de punto en el hospital (simulación de recorrido)</span>
+          <span>Elegir punto ▾</span>
+        </summary>
+        <div className="bloque-simulacion-contenido">
+          <p className="texto-ayuda">
+            Elige en qué cartel del pasillo quieres ver la pantalla:
           </p>
-          <h2>Lo que pasa por detrás</h2>
-          {registro.length === 0 ? (
-            <p class="demo-vacio">Aquí aparecen las lecturas de tarjeta, los cambios de cita y los avisos.</p>
-          ) : (
-            <ol class="demo-registro">
-              {registro.map((r) => (
-                <li>
-                  <time>{r.hora}</time>
-                  {r.texto}
-                </li>
-              ))}
-            </ol>
-          )}
-        </aside>
+          <div className="grupo-botones">
+            {CHECKPOINTS.map((cp, idx) => (
+              <button
+                key={cp.id}
+                type="button"
+                className={idx === checkpointIndex ? 'btn btn-primario' : 'btn btn-secundario'}
+                aria-pressed={idx === checkpointIndex}
+                onClick={() => cambiarCheckpoint(idx)}
+              >
+                Cartel {cp.numero} · {cp.lugar[idioma]}
+              </button>
+            ))}
+          </div>
+        </div>
+      </details>
+
+      {/* 4. PANTALLA REAL DEL PUNTO DE ORIENTACIÓN */}
+      <main className="checkpoint-totem" aria-label={`Punto de orientación Cartel ${checkpoint.numero}`}>
+        {/* Cabecera: Número gigante + Pictograma del lugar + Dónde estás + Voz */}
+        <section className="checkpoint-cabecera">
+          <div className="bloque-numero-hito">
+            <span className="etiqueta-hito">CARTEL</span>
+            <strong className="numero-gigante">{checkpoint.numero}</strong>
+            <span className="braille-tag" aria-label={t.brailleInfo}>
+              ⠿ H{checkpoint.numero}
+            </span>
+          </div>
+
+          <Pictograma tipo={checkpoint.pictogramaLugar} size={96} />
+
+          <div className="bloque-lugar-info">
+            <span className="banda-confirmacion">{t.estasAqui}</span>
+            <h1 className="titulo-lugar">{checkpoint.lugar[idioma]}</h1>
+            <p className="descripcion-lugar">{checkpoint.referenciaVisual[idioma]}</p>
+
+            <div style={{ marginTop: '0.85rem' }}>
+              <button
+                type="button"
+                className="no-imprimir btn btn-primario"
+                onClick={leerCheckpointEnVozAlta}
+              >
+                🔊 {t.escuchar} en voz alta
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Cuerpo: O bien el paso único del ticket acercado, o bien la lista limpia de caminos */}
+        {ticketActivo ? (
+          <section
+            className="panel-ticket-acercado"
+            style={{
+              borderColor: HILOS[ticketActivo.hiloId].colorHex,
+              backgroundColor: HILOS[ticketActivo.hiloId].colorFondo,
+            }}
+            role="status"
+            aria-live="polite"
+          >
+            {ticketActivo.avisoCambioSala && (
+              <div className="alerta-cambio-sala">🔔 {ticketActivo.avisoCambioSala[idioma]}</div>
+            )}
+
+            <div className="ticket-acercado-contenido">
+              <div className="ticket-acercado-hilo">
+                <IconoSimboloHilo
+                  simbolo={HILOS[ticketActivo.hiloId].simbolo}
+                  color={HILOS[ticketActivo.hiloId].colorHex}
+                  size={60}
+                />
+                <div>
+                  <span className="etiqueta-paso-unico">{t.tuSiguientePaso}</span>
+                  <strong>{ticketActivo.destino[idioma]}</strong>
+                </div>
+              </div>
+
+              <div className="ticket-acercado-accion">
+                <Pictograma tipo={ticketActivo.pictogramaAccion} size={84} />
+                <p className="texto-accion-gigante">{ticketActivo.siguientePaso[idioma]}</p>
+                <div className="direccion-badge-totem">
+                  <span
+                    className="flecha-circulo"
+                    style={{ backgroundColor: HILOS[ticketActivo.hiloId].colorHex }}
+                  >
+                    <IconoFlecha direccion={ticketActivo.flecha} size={44} />
+                  </span>
+                  <strong>{ETIQUETA_FLECHA[ticketActivo.flecha] ?? ''}</strong>
+                </div>
+              </div>
+
+              <div className="grupo-botones">
+                <button
+                  type="button"
+                  className="btn btn-primario"
+                  onClick={leerCheckpointEnVozAlta}
+                >
+                  🔊 Repetir mi indicación
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secundario"
+                  onClick={() => setTicketActivo(null)}
+                >
+                  ← {t.cerrarTicket}
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section className="zona-hilos-checkpoint">
+            <div className="regla-lectura-facil">
+              <strong>{t.reglaConfirmacion}</strong>
+              <span>{t.reglaDesvio}</span>
+            </div>
+
+            <div className="lista-hilos-grandes">
+              {checkpoint.hilosPresentes.map((hp) => {
+                const hilo = HILOS[hp.hiloId];
+                return (
+                  <article
+                    key={hp.hiloId}
+                    className="tarjeta-hilo-checkpoint"
+                    style={{
+                      borderColor: hilo.colorHex,
+                      backgroundColor: hilo.colorFondo,
+                    }}
+                  >
+                    <div className="hilo-identidad">
+                      <IconoSimboloHilo simbolo={hilo.simbolo} color={hilo.colorHex} size={56} />
+                      <div>
+                        <strong className="nombre-hilo" style={{ color: hilo.colorHex }}>
+                          {hilo.nombre[idioma]}
+                        </strong>
+                        <p className="indicacion-hilo">{hp.indicacionCorta[idioma]}</p>
+                      </div>
+                    </div>
+
+                    <div className="direccion-badge-totem">
+                      <div
+                        className="flecha-circulo"
+                        style={{ backgroundColor: hilo.colorHex }}
+                      >
+                        <IconoFlecha direccion={hp.flecha} size={42} />
+                      </div>
+                      <strong>{ETIQUETA_FLECHA[hp.flecha] ?? ''}</strong>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Pie del cartel: Botón verde de ayuda + Código QR */}
+        <footer className="checkpoint-pie">
+          <div className="fila-acciones-accesibilidad">
+            {ayudaSolicitada ? (
+              <div className="banner-ayuda-confirmada" role="status" aria-live="polite">
+                <div>
+                  <strong>🟢 {t.ayudaEnviadaTitulo}</strong>
+                  <p>{t.ayudaEnviadaSub}</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secundario-blanco"
+                  onClick={() => setAyudaSolicitada(false)}
+                >
+                  {t.cancelarAyuda}
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="btn-ayuda-hito" onClick={activarAyuda}>
+                <PictogramaAyuda size={42} />
+                <span>{t.botonAyuda}</span>
+              </button>
+            )}
+
+            <div className="utilidades-checkpoint">
+              <button
+                type="button"
+                className="no-imprimir btn-utilidad"
+                onClick={() => window.print()}
+              >
+                🖨️ {t.imprimir}
+              </button>
+              <div className="qr-bloque">
+                <QrSimulado valor={`ARIADNA:HITO:${checkpoint.numero}`} size={68} />
+                <span>Cód. {checkpoint.codigoCorto}</span>
+              </div>
+            </div>
+          </div>
+        </footer>
       </main>
 
-      <footer class="demo-controles">
-        {fin ? (
-          <button class="demo-boton principal" onClick={() => reiniciar(true)}>
-            ↺ Volver a reproducir
-          </button>
-        ) : reproduciendo ? (
-          <button class="demo-boton principal" onClick={() => setReproduciendo(false)}>
-            ⏸ Pausa
-          </button>
-        ) : (
-          <button class="demo-boton principal" onClick={() => setReproduciendo(true)}>
-            ▶ {indice === 0 ? 'Reproducir demo' : 'Continuar'}
-          </button>
-        )}
-        <button class="demo-boton" disabled={fin} onClick={() => setIndice((i) => Math.min(i + 1, GUION.length - 1))}>
-          ⏭ Siguiente paso
-        </button>
-        <button class="demo-boton" onClick={() => reiniciar(false)}>
-          ⏮ Reiniciar
-        </button>
-        <label class="demo-voz">
-          <input type="checkbox" checked={conVoz} onChange={(e) => setConVoz(e.currentTarget.checked)} /> Voz de la pantalla
-        </label>
-        {sinVoces && (
-          <span class="demo-sin-voces" role="alert" title="En Linux: instalar speech-dispatcher y espeak-ng y reiniciar el navegador.">
-            ⚠ Este navegador no tiene voces instaladas: no se oirá la voz
-          </span>
-        )}
-        <div class="demo-progreso" aria-hidden="true">
-          {GUION.map((_, i) => (
-            <span class={i < indice ? 'hecho' : i === indice ? 'actual' : ''} />
+      {/* 5. Zona externa para simular acercar un ticket de paciente */}
+      <section
+        className="no-imprimir caja-lector-ticket"
+        style={{ marginTop: '1.25rem' }}
+        aria-label="Simulador de lectura de ticket"
+      >
+        <div>
+          <strong>🪪 Prueba: simular que acercas tu ticket a esta pantalla</strong>
+          <small>{t.acercarTicketSub}</small>
+        </div>
+        <div className="botones-tickets-prueba">
+          {TICKETS_SIMULADOS.map((tk) => (
+            <button
+              key={tk.id}
+              type="button"
+              className="btn-simular-ticket"
+              onClick={() => simularLecturaTicket(tk)}
+            >
+              {tk.etiqueta}
+            </button>
           ))}
         </div>
-        <nav class="demo-enlaces">
-          <a href="?vista=plano" target="plano">
-            Plano completo
-          </a>
-          <a href="?vista=modelo" target="modelo">
-            Modelo 3D
-          </a>
-        </nav>
-      </footer>
+      </section>
     </div>
   );
 }

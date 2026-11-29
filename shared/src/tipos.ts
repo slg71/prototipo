@@ -1,111 +1,89 @@
-// Modelo de datos del mapa interior.
-//
-// Coordenadas en metros sobre el plano de cada planta: x crece hacia el este,
-// y crece hacia el norte. Los rumbos se miden en grados desde el norte en
-// sentido horario (0 = norte, 90 = este), como en una brújula.
+export type Idioma = 'va' | 'es' | 'en' | 'ar' | 'ro';
 
-export type IdNodo = string;
-export type IdPantalla = string;
-export type IdDestino = string;
-export type Idioma = 'es' | 'va' | 'en';
+export type SimboloHilo = 'triangulo' | 'circulo' | 'cuadrado' | 'rombo';
 
-/** Perfil de ruta elegido por el paciente (ver propuesta, "Perfiles de ruta"). */
-export type Perfil = 'estandar' | 'accesible' | 'menor_esfuerzo' | 'visual';
+export type DireccionFlecha = 'recto' | 'izquierda' | 'derecha' | 'subir' | 'bajar';
 
-export interface Nodo {
-  id: IdNodo;
-  planta: number;
-  x: number;
-  y: number;
-  /** Punto de referencia visible en ese nodo, usado en textos y pictogramas. */
-  referencia?: IdReferencia;
+export interface Hilo {
+  id: string;
+  simbolo: SimboloHilo;
+  iconoTexto: string; // Nunca solo color: símbolo + color + nombre
+  colorHex: string;
+  colorFondoSuave: string;
+  nombre: Record<Idioma, string>;
 }
 
-/**
- * Tipo de tramo. Las escaleras entre plantas y los escalones dentro de una
- * planta se distinguen porque el texto de la instrucción es distinto, pero
- * ambos quedan excluidos de la ruta accesible.
- */
-export type TipoTramo = 'pasillo' | 'puerta' | 'rampa' | 'escalones' | 'escalera' | 'ascensor';
-
-export interface Tramo {
-  a: IdNodo;
-  b: IdNodo;
-  tipo: TipoTramo;
-  /** Ancho libre de paso en metros. */
-  ancho: number;
-  /** Pendiente en tanto por uno (0.06 = 6 %). Solo en rampas. */
-  pendiente?: number;
-  /** Hay guía podotáctil en el suelo. */
-  podotactil?: boolean;
-  /** Hay asientos para descansar a lo largo del tramo. */
-  asientos?: boolean;
-  /** Puerta pesada o sin apertura automática. */
-  puertaPesada?: boolean;
-  /** Nombre visible del ascensor o la escalera ("A"), para los textos. */
-  nombre?: string;
-  /**
-   * Coste equivalente en metros cuando no es la distancia en el plano:
-   * ascensores (incluye la espera) y escaleras entre plantas.
-   */
-  longitud?: number;
+export interface HiloEnHito {
+  hiloId: string;
+  flecha: DireccionFlecha;
 }
 
-export interface Pantalla {
-  id: IdPantalla;
-  nodo: IdNodo;
-  /**
-   * Rumbo hacia el que mira la persona cuando está de frente a la pantalla.
-   * Con él se traducen los rumbos del plano a "izquierda / derecha".
-   */
-  orientacion: number;
+export interface Hito {
+  id: string;
+  numero: number;
+  codigoCorto: string;
+  lugar: Record<Idioma, string>;
+  descripcionVisual: Record<Idioma, string>;
+  pictograma: 'kiosco' | 'pasillo' | 'ascensor' | 'escaleras' | 'cafeteria' | 'consulta';
+  esHitoAyuda: boolean;
+  hilosPresentes: HiloEnHito[];
 }
 
-export type TipoDestino = 'consulta' | 'servicio' | 'aseo' | 'cafeteria' | 'salida' | 'admision';
+export interface PasoRuta {
+  hitoId: string;
+  numeroHito: number;
+  lugar: Record<Idioma, string>;
+  accion: Record<Idioma, string>; // Una sola acción en Lectura Fácil
+  descripcionVisual: Record<Idioma, string>;
+  pictograma: Hito['pictograma'];
+  flecha: DireccionFlecha;
+  usaAscensor?: boolean;
+}
 
 export interface Destino {
-  id: IdDestino;
-  nodo: IdNodo;
-  tipo: TipoDestino;
-  /** Código que se muestra y se dice en voz alta. Nunca la especialidad. */
-  codigo: string;
-  /** Si aparece en el menú de destinos para quien no se identifica. */
-  publico: boolean;
-}
-
-/** Recinto dibujable (sala, pasillo, núcleo de comunicación). Rectángulo en metros. */
-export interface Recinto {
   id: string;
-  planta: number;
-  tipo: 'pasillo' | 'sala' | 'nucleo' | 'aseo' | 'vestibulo';
-  x: number;
-  y: number;
-  ancho: number;
-  alto: number;
-  /** Texto fijo (por ejemplo, la letra del ascensor). */
-  etiqueta?: string;
-  /** Destino que ocupa el recinto: su nombre se muestra traducido en el mapa. */
-  destino?: IdDestino;
+  codigoCorto: string; // Para introducir sin escanear QR
+  edificio: string;
+  bloque: string;
+  planta: string;
+  consulta: string;
+  hiloId: string;
+  pasosAccesibles: PasoRuta[]; // 4 a 6 hitos (por defecto, sin escaleras)
+  pasosRapidos?: PasoRuta[];   // Opcional (con escaleras)
 }
 
-export type IdReferencia =
-  | 'entrada'
-  | 'admision'
-  | 'ascensor'
-  | 'escalera'
-  | 'rampa'
-  | 'cafeteria'
-  | 'aseos'
-  | 'sala_espera'
-  | 'radiologia'
-  | 'consulta';
+export interface CitaSimulada {
+  id: string;
+  sipEnmascarado: string; // Solo se usa en el kiosco, nunca viaja en el QR
+  hora: string;
+  destinoId: string;
+  avisoCambio?: Record<Idioma, string>;
+}
 
-export interface Hospital {
-  nombre: string;
-  plantas: number[];
-  nodos: Nodo[];
-  tramos: Tramo[];
-  pantallas: Pantalla[];
-  destinos: Destino[];
-  recintos: Recinto[];
+export interface PaqueteRuta {
+  version: string;
+  centro: string;
+  hilos: Record<string, Hilo>;
+  hitos: Record<string, Hito>;
+  destinos: Record<string, Destino>;
+  ascensorBloqueBAveriado: boolean;
+}
+
+export interface RecorridoCalculado {
+  destino: Destino;
+  hilo: Hilo;
+  pasos: PasoRuta[]; // Máximo 6 hitos (regla de carga cognitiva)
+  rutaAlternativaPorAveria: boolean;
+}
+
+export type EstadoAlerta = 'pendiente' | 'en_camino' | 'escalada_mostrador' | 'resuelta';
+
+export interface AlertaAyuda {
+  id: string;
+  hitoNumero: number;
+  hitoLugar: string;
+  destinoResumen: string;
+  estado: EstadoAlerta;
+  atendidaPor?: string;
+  creadaEn: number;
 }

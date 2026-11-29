@@ -1,106 +1,108 @@
-// Servidor del prototipo: API JSON y eventos en directo (Server-Sent Events).
-// Sin dependencias: node:http. Se ejecuta directamente con `node src/main.ts`.
-//
-//   GET    /api/estado                       pacientes, avisos de ayuda y tramos cerrados
-//   GET    /api/pacientes/:sip               ticket activo de una SIP (lo usa la pantalla)
-//   PATCH  /api/pacientes/:sip               {destino?, perfil?, idioma?}
-//   POST   /api/pacientes/:sip/cambio-avisado
-//   POST   /api/ayuda                        {pantalla, sip?}
-//   PATCH  /api/ayuda/:id                    {estado: pendiente | en_camino | cerrada}
-//   PUT    /api/tramos/:id                   {cerrado: true | false}
-//   POST   /api/simular/tarjeta              {pantalla, sip}
-//   POST   /api/reiniciar                    vuelve al estado inicial de la demo
-//   GET    /api/eventos                      flujo de eventos (text/event-stream)
+import http from 'node:http';
+import { AlmacenAriadna } from '../../shared/src/almacen.ts';
 
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { Almacen, ErrorPeticion, hospitalFicticio } from '@orientacion/shared';
+const almacen = new AlmacenAriadna(20_000); // Escalado al mostrador tras 20 s en demo
+const PORT = Number(process.env.PORT ?? 3001);
 
-const PUERTO = Number(process.env.PUERTO ?? 3001);
-const almacen = new Almacen(hospitalFicticio);
-
-function json(res: ServerResponse, estado: number, cuerpo: unknown): void {
-  res.writeHead(estado, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(cuerpo));
-}
-
-async function leerCuerpo(req: IncomingMessage): Promise<Record<string, unknown>> {
-  let texto = '';
-  for await (const trozo of req) {
-    texto += trozo;
-    if (texto.length > 10_000) throw new ErrorPeticion(413, 'Petición demasiado grande');
-  }
-  if (!texto) return {};
-  try {
-    const datos: unknown = JSON.parse(texto);
-    if (typeof datos !== 'object' || datos === null || Array.isArray(datos)) throw new Error();
-    return datos as Record<string, unknown>;
-  } catch {
-    throw new ErrorPeticion(400, 'El cuerpo no es un objeto JSON');
-  }
-}
-
-function eventos(req: IncomingMessage, res: ServerResponse): void {
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-store',
-    Connection: 'keep-alive',
+function enviarJson(res: http.ServerResponse, status: number, data: unknown): void {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
   });
-  res.write('retry: 2000\n\n');
-  const baja = almacen.suscribir((e) => res.write(`data: ${JSON.stringify(e)}\n\n`));
-  // Latido para que proxies y navegadores no cierren la conexión.
-  const latido = setInterval(() => res.write(': latido\n\n'), 20_000);
-  req.on('close', () => {
-    clearInterval(latido);
-    baja();
+  res.end(JSON.stringify(data));
+}
+
+function leerCuerpo(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.on('data', (chunk) => (raw += chunk));
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        resolve({});
+      }
+    });
   });
 }
 
-async function atender(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const url = new URL(req.url ?? '/', 'http://localhost');
-  const partes = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
-  const metodo = req.method ?? 'GET';
-  if (partes[0] !== 'api') return json(res, 404, { error: 'No encontrado' });
-  const [, recurso, id, accion] = partes;
-
-  if (metodo === 'GET' && recurso === 'eventos') return eventos(req, res);
-  if (metodo === 'GET' && recurso === 'estado') return json(res, 200, almacen.estado());
-  if (metodo === 'POST' && recurso === 'reiniciar') {
-    almacen.reiniciar();
-    return json(res, 200, almacen.estado());
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'OPTIONS') {
+    enviarJson(res, 204, {});
+    return;
   }
 
-  if (recurso === 'pacientes' && id) {
-    if (metodo === 'GET' && !accion) return json(res, 200, almacen.paciente(id));
-    if (metodo === 'PATCH' && !accion) return json(res, 200, almacen.actualizarPaciente(id, await leerCuerpo(req)));
-    if (metodo === 'POST' && accion === 'cambio-avisado') return json(res, 200, almacen.marcarCambioAvisado(id));
+  const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
+  const path = url.pathname;
+
+  if (req.method === 'GET' && path === '/api/paquete') {
+    enviarJson(res, 200, almacen.obtenerPaquete());
+    return;
   }
-  if (recurso === 'ayuda') {
-    if (metodo === 'POST' && !id) {
-      const c = await leerCuerpo(req);
-      return json(res, 201, almacen.pedirAyuda(c.pantalla, c.sip));
+
+  if (req.method === 'GET' && path === '/api/citas') {
+    enviarJson(res, 200, almacen.obtenerCitas());
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/api/demo/cambio-sala') {
+    const body = await leerCuerpo(req);
+    const cita = almacen.provocarCambioSala(
+      String(body.citaId ?? 'CITA-1'),
+      String(body.nuevoDestinoId ?? 'B2-18')
+    );
+    enviarJson(res, cita ? 200 : 404, cita ?? { error: 'Cita o destino no válido' });
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/api/demo/ascensor') {
+    const body = await leerCuerpo(req);
+    const paquete = almacen.alternarAscensorAveriado(Boolean(body.averiado));
+    enviarJson(res, 200, paquete);
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/api/demo/reiniciar') {
+    almacen.reiniciarDemo();
+    enviarJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (req.method === 'GET' && path === '/api/alertas') {
+    enviarJson(res, 200, almacen.listarAlertas());
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/api/alertas') {
+    const body = await leerCuerpo(req);
+    const alerta = almacen.crearAlerta(
+      Number(body.hitoNumero ?? 0),
+      String(body.hitoLugar ?? 'Hito sin especificar'),
+      String(body.destinoResumen ?? 'Consultas Externas')
+    );
+    enviarJson(res, 201, alerta);
+    return;
+  }
+
+  if (req.method === 'POST' && path.startsWith('/api/alertas/')) {
+    const [, , , id, accion] = path.split('/');
+    if (accion === 'aceptar') {
+      const alerta = almacen.aceptarAlerta(id);
+      enviarJson(res, alerta ? 200 : 404, alerta ?? { error: 'No encontrada' });
+      return;
     }
-    if (metodo === 'PATCH' && id) return json(res, 200, almacen.actualizarAyuda(id, (await leerCuerpo(req)).estado));
+    if (accion === 'cerrar') {
+      const alerta = almacen.cerrarAlerta(id);
+      enviarJson(res, alerta ? 200 : 404, alerta ?? { error: 'No encontrada' });
+      return;
+    }
   }
-  if (recurso === 'tramos' && id && metodo === 'PUT') {
-    return json(res, 200, { cerrados: almacen.cambiarTramo(id, (await leerCuerpo(req)).cerrado) });
-  }
-  if (recurso === 'simular' && id === 'tarjeta' && metodo === 'POST') {
-    const c = await leerCuerpo(req);
-    almacen.simularTarjeta(c.pantalla, c.sip);
-    return json(res, 202, { ok: true });
-  }
-  json(res, 404, { error: 'No encontrado' });
-}
 
-const servidor = createServer((req, res) => {
-  atender(req, res).catch((e: unknown) => {
-    if (e instanceof ErrorPeticion) return json(res, e.estado, { error: e.message });
-    console.error(e);
-    json(res, 500, { error: 'Error interno' });
-  });
+  enviarJson(res, 404, { error: 'Ruta no encontrada' });
 });
 
-// Solo en local: el prototipo no tiene autenticación.
-servidor.listen(PUERTO, '127.0.0.1', () => {
-  console.log(`Servidor del prototipo en http://localhost:${PUERTO}/api`);
+server.listen(PORT, () => {
+  console.log(`Servidor Ariadna activo en http://localhost:${PORT}`);
 });
